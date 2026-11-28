@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Decu6000 VERSION 0.9.1)
+project(Decu6000 VERSION 0.10.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,12 +53,15 @@ target_sources(Decu6000 PRIVATE
     Source/BreathVoice.h
     Source/DigitalVoice.h
     Source/BurstVoice.h
+    Source/Sequencer.h
     Source/UI/Theme.cpp
     Source/UI/Theme.h
     Source/UI/Widgets.cpp
     Source/UI/Widgets.h
     Source/UI/Views.cpp
-    Source/UI/Views.h)
+    Source/UI/Views.h
+    Source/UI/SeqView.cpp
+    Source/UI/SeqView.h)
 
 # Embedded fonts (SIL OFL 1.1 - see Resources/Fonts)
 juce_add_binary_data(DecuFonts SOURCES

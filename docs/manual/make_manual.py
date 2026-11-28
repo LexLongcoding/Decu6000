@@ -172,8 +172,8 @@ story = [NextPageTemplate("body"), PageBreak()]
 # contents
 story += [P("Contents", "h1")]
 toc = ["1  Welcome", "2  Installing", "3  Quick start", "4  The editor", "5  Pads, keyboards and MIDI learn",
-       "6  The voices", "7  Master and gated reverb", "8  The Bio-Neural Engine", "9  Patches",
-       "10  Sound design tips", "11  Troubleshooting", "12  Credits and license"]
+       "6  The sequencer (SEQ VIEW)", "7  The voices", "8  Master and gated reverb", "9  The Bio-Neural Engine",
+       "10  Patches", "11  Sound design tips", "12  Troubleshooting", "13  Credits and license"]
 story += [P(t, "toc") for t in toc]
 story += [Spacer(1, 14), note("<b>New to plug-ins?</b> Read sections 2 and 3 first - they get you from download to "
                               "hitting pads in a few minutes. Everything else is reference you can dip into.", ORANGE),
@@ -194,7 +194,9 @@ story += bullets([
     "<b>Gated reverb</b> on the master, fed by the bio-neural voices' SEND knobs.",
     "<b>Bio-Neural Engine</b> - a global instability layer that \"awakens\" the longer you play: glitch stutters, "
     "crushing, tape-style wow, timing drift and dropped hits.",
-    "<b>Two views</b> - a rack of every voice, or a pad grid laid out like your controller.",
+    "<b>Three views</b> - a rack of every voice, a pad grid laid out like your controller, and a step sequencer.",
+    "<b>Step sequencer</b> - 16 patterns of 16 lines x 64 steps with velocity, accent, probability, roll, shift, "
+    "swing, per-line length and song mode, locked to your DAW (section 6).",
     "<b>MIDI learn</b> for pads and knobs, pad layout presets for pads, keyboards and General MIDI.",
     "<b>Patches</b> - 7 factory patches plus your own, shared between the plug-in and the standalone app.",
 ])
@@ -262,9 +264,10 @@ story += [gt, P("Note numbers with names (middle C = C3, the Akai / Ableton conv
 
 # 4 editor
 story += [P("4  The editor", "h1"),
-          P("The header is the same in both views:")]
+          P("The header is the same in every view:")]
 story += bullets([
-    "<b>RACK VIEW / PAD VIEW</b> - switch between the two layouts (remembered with your project).",
+    "<b>RACK VIEW / PAD VIEW / SEQ VIEW</b> - switch between the three views (remembered with your project). "
+    "SEQ VIEW is the step sequencer (section 6).",
     "<b>LCD</b> - shows the current patch, e.g. <font face='DecuMono'>PATCH 03 // RUST BELT</font>. A "
     "<font face='DecuMono'>*</font> means you've changed it since loading. While you turn a knob it shows the "
     "value. Click it for the patch menu; the arrows either side step through patches.",
@@ -327,8 +330,71 @@ story += [shot("learn_mode.png", caption="MIDI LEARN mode: every mapping shown a
           note("Note and CC mappings are saved with your <b>project</b>, not with patches - they describe your "
                "controller, so they stay put when you change sounds.", ORANGE), PageBreak()]
 
-# 6 voices
-story += [P("6  The voices", "h1"),
+# 6 sequencer
+story += [P("6  The sequencer (SEQ VIEW)", "h1"),
+          P("SEQ VIEW is a step sequencer with one line per pad. It is a port of the sequencer from Dzira, "
+            "redrawn in Decu6000's colours. It follows your DAW: press play in the DAW and the selected pattern plays in "
+            "time, loops with the DAW's loop, and starts from wherever the song position is."),
+          shot("seq_view.png", caption="SEQ VIEW: pattern slots on top, one line per pad, the song strip at the bottom.")]
+story += [P("Programming steps", "h2")]
+story += bullets([
+    "<b>Click</b> a cell: off, then <b>on</b> (velocity 100), then <b>accent</b> (velocity 127, pink), then off again.",
+    "<b>Drag sideways</b> from a cell to paint the same value along the line.",
+    "<b>Drag up or down</b> from a lit cell to set its <b>velocity</b>: the height of the bar is how hard it hits. Keep dragging "
+    "sideways to draw velocities across the line.",
+    "<b>Right-click</b> a cell for <b>probability</b> (100, 75, 50, 25 or 10% chance to play), <b>roll</b> (x2, x3, x4, x6 or x8 "
+    "fast hits inside the step) and <b>shift</b> (play the step up to 7/8 of a step early or late).",
+    "A pattern is up to 64 steps: <b>BAR 1-4</b> picks which 16 steps you see.",
+    "Machine voices are orange, bio-neural voices cyan. The white outline is the step playing now.",
+])
+story += [P("Each line", "h2")]
+story += [table([["CONTROL", "WHAT IT DOES"],
+                ["Pad name", "Click to hear the pad. Right-click: copy / paste / clear the line, or edit the voice in PAD VIEW."],
+                ["NOTE", "The MIDI note that plays this pad. Click to LEARN it, pick one, or choose a pad layout."],
+                ["M / S", "Mute / solo in the sequencer (any solo mutes the other lines). Also DAW-automatable."],
+                ["SW", "Lit: this line follows the pattern's SWING. Off: it plays straight. Saved with the pattern."],
+                ["R", "Live roll: hold it to repeat the pad at the ROLL rate, in time (plays even when muted)."],
+                ["LEN", "Line length, 1-64 steps. Lines of different lengths drift against each other (polymeter). "
+                        "Drag up/down, use the wheel, or right-click for a list."]],
+               [1.1 * inch, 5.4 * inch])]
+story += [P("Header", "h2")]
+story += bullets([
+    "<b>SRC</b> - what plays the pads: <i>Internal</i> (the sequencer; MIDI notes only start patterns by trigger key), "
+    "<i>MIDI</i> (notes only; a pattern plays only while its trigger key is held) or <i>Both</i> (default).",
+    "<b>TEMPO</b> - the tempo for <b>PLAY</b> while the DAW is stopped. Drag or wheel to change it; click for presets and "
+    "<i>Sync to the DAW's tempo</i>. While the DAW plays, its tempo is always used (the readout says DAW).",
+    "<b>ROLL</b> - the live roll rate for the R buttons: one hit, 1/1 ... 1/64.",
+    "<b>SWING</b> - delays every second 16th, from 50% (straight) to 83%.",
+    "<b>PLAY</b> - runs the pattern on Decu6000's own clock without starting the DAW (great in the Standalone). Starting "
+    "or stopping the DAW takes over.",
+    "<b>REC</b> - pads you play while the sequencer runs are written into the playing pattern at the nearest step.",
+    "<b>CLEAR</b> - click twice to clear the pattern shown.",
+])
+story += [P("Patterns and trigger keys", "h2")]
+story += bullets([
+    "There are <b>16 pattern slots</b>. Click one to select it; the selected slot plays with the DAW.",
+    "Each slot has a <b>trigger key</b> (shown under it; defaults are notes 84-99, C5-D#6, above every pad layout). "
+    "<b>Hold</b> the key and that pattern plays, in time, for as long as you hold it. Put the keys in a MIDI clip to "
+    "arrange patterns in your DAW.",
+    "Right-click a slot to <b>learn</b> or set its key, copy / paste the pattern, paste a copied line into it, clear it, "
+    "or <b>save / load a pattern set</b> (all 16 slots and the song, as a <font face='DecuMono'>.decupat</font> file).",
+    "Keys are unique: giving a slot another slot's key swaps them, and a key never plays a pad at the same time.",
+    "Copy and paste work between every Decu6000 in your project.",
+])
+story += [P("Song mode", "h2"),
+          P("The strip at the bottom is a song: up to 64 entries, each a pattern, ending in <b>END</b> (stop) or <b>LP</b> "
+            "(loop back to the start). Each entry lasts as long as its pattern's longest line.")]
+story += bullets([
+    "Click the first empty box to add the pattern you're looking at.",
+    "Click an entry to change it, insert a copy, delete it, or turn it into LOOP / END.",
+    "Switch <b>SONG MODE</b> on, then play the DAW (or press PLAY). The song position follows the DAW's position, so you "
+    "can loop or jump around in the DAW and the song stays in step.",
+])
+story += [note("Patterns, the song, trigger keys and mute / solo are saved with your <b>project</b>, not with patches: "
+               "a patch is a sound, so changing patches keeps your beat.", ORANGE), PageBreak()]
+
+# 7 voices
+story += [P("7  The voices", "h1"),
           P("All voices respond to velocity (how hard you hit). Several also get brighter when hit harder. "
             "Ranges and defaults below are exactly what the knobs show.")]
 V = [
@@ -397,7 +463,7 @@ for i, (title, prefix, where, blurb, desc) in enumerate(V):
 story += [PageBreak()]
 
 # 7 master
-story += [P("7  Master and gated reverb", "h1"),
+story += [P("8  Master and gated reverb", "h1"),
           P("The master section sets the overall level and runs the <b>gated reverb</b> - the classic 80s/90s drum "
             "verb that opens on a hit, holds, then slams shut instead of fading. The bio-neural voices feed it through "
             "their SEND knobs."),
@@ -411,7 +477,7 @@ story += [P("7  Master and gated reverb", "h1"),
             "playing is untouched.")]
 
 # 8 engine
-story += [PageBreak(), P("8  The Bio-Neural Engine", "h1"),
+story += [PageBreak(), P("9  The Bio-Neural Engine", "h1"),
           P("A global instability layer over the whole kit. It \"awakens\": the longer and busier you play, the more "
             "unstable things get; stop playing and it relaxes. The screen on the engine panel draws this live, with a "
             "pink line for each glitch stutter."),
@@ -438,7 +504,7 @@ story += [PageBreak(), P("8  The Bio-Neural Engine", "h1"),
           PageBreak()]
 
 # 9 patches
-story += [P("9  Patches", "h1"),
+story += [P("10  Patches", "h1"),
           P("A patch stores every sound setting - all voices, the master section and the Bio-Neural Engine.")]
 story += bullets([
     "<b>Browse:</b> click the arrows beside the LCD, or click the LCD for the full list.",
@@ -474,7 +540,7 @@ story += [P("Where patches are stored", "h3"),
           PageBreak()]
 
 # 10 tips
-story += [P("10  Sound design tips", "h1")]
+story += [P("11  Sound design tips", "h1")]
 tips = [
     ("Industrial kick", "Kick: Pitch 40 Hz, Decay 1.2 s, Drive 80%, Drone 30-40%. Add Engine CRUSH for grit."),
     ("Trip-hop snare", "Snare: Pitch 150 Hz, Snap 40%, Tone 30%, Crush 20-30%, Decay 350 ms."),
@@ -492,7 +558,7 @@ story += [Spacer(1, 8), note("<b>Keep a knob under your hand:</b> MIDI-learn the
                              "controller knob and ride it while you play.", ORANGE)]
 
 # 11 troubleshooting
-story += [P("11  Troubleshooting", "h1")]
+story += [P("12  Troubleshooting", "h1")]
 trouble = [
     ("No sound from the Standalone", "Options > Audio/MIDI Settings: check the output device is selected and not "
                                      "muted. On Linux, try another ALSA device, or start JACK / use pw-jack."),
@@ -512,7 +578,7 @@ story += [table([["PROBLEM", "WHAT TO DO"]] + [[f"<b>{a}</b>", b] for a, b in tr
 story += [PageBreak()]
 
 # 12 credits
-story += [P("12  Credits and license", "h1"),
+story += [P("13  Credits and license", "h1"),
           P("Decu6000 is free software: you can redistribute it and/or modify it under the terms of the "
             "<b>GNU Affero General Public License</b>, version 3 or (at your option) any later version. It is "
             "distributed in the hope that it will be useful, but <b>without any warranty</b>; see the LICENSE file "

@@ -1,6 +1,17 @@
 **Decu6000** - an anime-inspired, mid-90s cyber-industrial / glitch / trip-hop drum synthesizer.
 16 fully synthesized voices, a gated reverb, and the Bio-Neural Engine. Free and open source (AGPL-3.0-or-later).
 
+## New in 0.10.0
+- **Step sequencer (SEQ VIEW)**, ported from Dzira's sequencer and drawn in Decu6000's colours:
+  16 pattern slots x 16 lines (one per pad) x 64 steps, with **velocity**, **accent**, **probability**,
+  **roll** (x2-x8), **shift**, **swing** (per pattern, switchable per line), per-line **length**,
+  **mute / solo**, **live roll**, and **song mode** (64 entries with LOOP / END).
+- Follows the DAW's tempo, transport, loop and song position; **PLAY** runs it without the DAW.
+- **Trigger keys** (notes 84-99 by default) play a pattern while held; **SOURCE** chooses whether the
+  sequencer, MIDI notes, or both play the pads; **REC** records your playing into the pattern.
+- Copy / paste patterns and lines, pattern set files (`.decupat`), all saved with your project.
+- The manual has a new chapter on the sequencer.
+
 ## New in 0.9.1
 - **Fixed:** the patch jumped back to INIT when playback stopped or a loop restarted (seen in Cubase).
   Patches are now chosen only in Decu6000's own patch browser; they no longer appear in the DAW's
@@ -27,6 +38,7 @@ Each download includes an INSTALL file, the license and the manual.
 - **5 bio-neural voices:** Crystal Impact, Liquid Metal, Synthetic Breath, Digital Perc, Bio Burst
 - **Bio-Neural Engine:** global instability that "awakens" as you play - stutters, crush, bits, tape wow, micro-timing, probability; LUCID (how unstable) + BLEND (how much, full left = off)
 - **Gated reverb** on the master
-- **Rack view** and **pad view**; built for 4x4 pad controllers like the Akai MPD18, works with keyboards too
+- **Rack view**, **pad view** and **seq view**; built for 4x4 pad controllers like the Akai MPD18, works with keyboards too
+- **Step sequencer:** 16 patterns x 16 lines x 64 steps, velocity / accent / probability / roll / shift / swing, song mode, DAW sync
 - **MIDI learn** for pads and knobs; pad layouts for pads, keyboards and General MIDI
 - **Patches:** save/recall, 7 factory patches, shared between plug-in and standalone

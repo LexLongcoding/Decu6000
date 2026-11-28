@@ -116,7 +116,7 @@ void Decu6000AudioProcessorEditor::Canvas::paint (juce::Graphics& g)
 //==============================================================================
 Decu6000AudioProcessorEditor::Decu6000AudioProcessorEditor (Decu6000AudioProcessor& p)
     : AudioProcessorEditor (p), decu (p), ctx (p),
-      machineView (ctx), padView (ctx),
+      machineView (ctx), padView (ctx), seqView (ctx),
       overlay (ctx, [this] { return currentView(); })
 {
     setLookAndFeel (&lnf);
@@ -130,7 +130,7 @@ Decu6000AudioProcessorEditor::Decu6000AudioProcessorEditor (Decu6000AudioProcess
     canvas.setBounds (0, 0, designWidth, designHeight);
 
     // header: view tabs
-    for (auto* b : { &rackViewButton, &padViewButton })
+    for (auto* b : { &rackViewButton, &padViewButton, &seqViewButton })
     {
         b->setClickingTogglesState (true);
         b->setRadioGroupId (1);
@@ -139,6 +139,8 @@ Decu6000AudioProcessorEditor::Decu6000AudioProcessorEditor (Decu6000AudioProcess
     }
     rackViewButton.onClick = [this] { if (rackViewButton.getToggleState()) showView (0); };
     padViewButton.onClick = [this] { if (padViewButton.getToggleState()) showView (1); };
+    seqViewButton.onClick = [this] { if (seqViewButton.getToggleState()) showView (2); };
+    seqView.onEditPad = [this] (int pad) { padView.selectPad (pad); showView (1); };
 
     // header: pad layout presets (acts as an action menu)
     layoutBox.setTextWhenNothingSelected ("PAD LAYOUT...");
@@ -170,6 +172,7 @@ Decu6000AudioProcessorEditor::Decu6000AudioProcessorEditor (Decu6000AudioProcess
 
     canvas.addChildComponent (machineView);
     canvas.addChildComponent (padView);
+    canvas.addChildComponent (seqView);
     canvas.addChildComponent (overlay);
     overlay.onArmed = [this] (const LearnTarget& t)
     {
@@ -203,16 +206,19 @@ Decu6000AudioProcessorEditor::~Decu6000AudioProcessorEditor()
 
 DecuView* Decu6000AudioProcessorEditor::currentView()
 {
+    if (decu.uiView == 2) return &seqView;
     return decu.uiView == 1 ? static_cast<DecuView*> (&padView) : static_cast<DecuView*> (&machineView);
 }
 
 void Decu6000AudioProcessorEditor::showView (int view)
 {
-    decu.uiView = juce::jlimit (0, 1, view);
+    decu.uiView = juce::jlimit (0, 2, view);
     machineView.setVisible (decu.uiView == 0);
     padView.setVisible (decu.uiView == 1);
+    seqView.setVisible (decu.uiView == 2);
     rackViewButton.setToggleState (decu.uiView == 0, juce::dontSendNotification);
     padViewButton.setToggleState (decu.uiView == 1, juce::dontSendNotification);
+    seqViewButton.setToggleState (decu.uiView == 2, juce::dontSendNotification);
     currentView()->refreshNotes();
     overlay.repaint();
 }
@@ -246,7 +252,7 @@ bool Decu6000AudioProcessorEditor::keyPressed (const juce::KeyPress& key)
     if (key != juce::KeyPress::escapeKey)
         return false;
 
-    if (decu.getArmedPad() >= 0 || decu.getArmedCcParam() >= 0)
+    if (decu.getArmedPad() >= 0 || decu.getArmedCcParam() >= 0 || decu.getArmedSlot() >= 0)
     {
         decu.cancelAllLearning();
         setLcd (ctx.learnMode ? "LEARN: CANCELLED  //  CLICK A PAD OR KNOB" : "LEARN: CANCELLED", learn);
@@ -286,7 +292,9 @@ void Decu6000AudioProcessorEditor::timerCallback()
         learnChanged = true;
         const int note = decu.getLastLearnedNote();
         const int pad = decu.noteMap.padForNote (note);
-        if (pad >= 0)
+        if (const int slot = decu.slotForNote (note); slot >= 0)
+            setLcd ("PATTERN " + juce::String (slot + 1) + " <- KEY " + noteName (note), learn);
+        else if (pad >= 0)
             setLcd (padTitle (pad) + " <- NOTE " + noteName (note), learn);
     }
     if (const int n = decu.getCcLearnCount(); n != seenCcLearnCount)
@@ -323,6 +331,8 @@ void Decu6000AudioProcessorEditor::resized()
     header.removeFromRight (2);
     prevPatch.setBounds (header.removeFromRight (26).reduced (4, 8));
     header.removeFromRight (16);
+    seqViewButton.setBounds (header.removeFromRight (100));
+    header.removeFromRight (6);
     padViewButton.setBounds (header.removeFromRight (100));
     header.removeFromRight (6);
     rackViewButton.setBounds (header.removeFromRight (100));
@@ -330,6 +340,7 @@ void Decu6000AudioProcessorEditor::resized()
     const juce::Rectangle<int> viewArea (0, viewTop, designWidth, viewHeight);
     machineView.setBounds (viewArea);
     padView.setBounds (viewArea);
+    seqView.setBounds (viewArea);
     overlay.setBounds (viewArea);
 }
 
