@@ -377,9 +377,24 @@ story += bullets([
     "<b>Hold</b> the key and that pattern plays, in time, for as long as you hold it. Put the keys in a MIDI clip to "
     "arrange patterns in your DAW.",
     "Right-click a slot to <b>learn</b> or set its key, copy / paste the pattern, paste a copied line into it, clear it, "
-    "or <b>save / load a pattern set</b> (all 16 slots and the song, as a <font face='DecuMono'>.decupat</font> file).",
+    "or save / load just that pattern.",
     "Keys are unique: giving a slot another slot's key swaps them, and a key never plays a pad at the same time.",
     "Copy and paste work between every Decu6000 in your project.",
+])
+story += [P("Saving patterns", "h2"),
+          P("Left of the slots is the <b>pattern set</b> display: the name of the set you're working on, with a "
+            "<font face='DecuMono'>*</font> when it has changed since you saved it. A set is all 16 patterns plus the song.")]
+story += bullets([
+    "<b>SAVE</b> - save the set under its name, <i>Save set as...</i> a new name, save <b>only the pattern shown</b>, "
+    "or save the set to a file anywhere.",
+    "<b>LOAD</b> (or click the display) - pick a saved set (replaces all 16 patterns and the song; you're asked first if "
+    "you have unsaved changes), or a <b>single pattern</b>, which loads into the slot you're looking at. Also: "
+    "<i>New set</i> (clear everything), load from a file anywhere, delete the set, open the pattern folder.",
+    "Files are small <font face='DecuMono'>.decupat</font> files in the pattern folder (next to your patches), shared by "
+    "the plug-in and the Standalone - copy them between computers or share them.",
+    "Your project also saves the patterns, so you only need files to reuse beats in other projects or the Standalone.",
+    "<b>Standalone:</b> Decu6000 also saves its state every couple of seconds while you work, so a crash or forced quit "
+    "doesn't lose your beat. It comes back next time you open it.",
 ])
 story += [P("Song mode", "h2"),
           P("The strip at the bottom is a song: up to 64 entries, each a pattern, ending in <b>END</b> (stop) or <b>LP</b> "

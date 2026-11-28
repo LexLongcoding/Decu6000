@@ -3,6 +3,11 @@
 
 #include "PluginEditor.h"
 
+// Standalone only: autosave (see timerCallback). The holder exists only in the Standalone app.
+#if JucePlugin_Build_Standalone
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
+
 using namespace Theme;
 
 namespace
@@ -307,8 +312,26 @@ void Decu6000AudioProcessorEditor::timerCallback()
                 setLcd (paramTitle (i) + " <- CC " + juce::String (cc), learn);
     }
 
-    if (overlay.isVisible() && (learnChanged || ++tickCount % 3 == 0))
+    ++tickCount;
+    if (overlay.isVisible() && (learnChanged || tickCount % 3 == 0))
         overlay.repaint();
+
+   #if JucePlugin_Build_Standalone
+    // The Standalone only saves its state when the window is closed normally, so a crash or a forced quit
+    // would lose new patterns and tweaks. Every 2 s, if anything changed, hand the state to the app's
+    // settings file (which writes it to disk a few seconds later).
+    if (tickCount % 60 == 0 && juce::JUCEApplicationBase::isStandaloneApp())
+        if (auto* holder = juce::StandalonePluginHolder::getInstance())
+        {
+            juce::MemoryBlock state;
+            decu.getStateInformation (state);
+            if (state != lastAutosave)
+            {
+                holder->savePluginState();
+                lastAutosave = state;
+            }
+        }
+   #endif
 }
 
 void Decu6000AudioProcessorEditor::resized()

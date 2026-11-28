@@ -124,10 +124,23 @@ public:
 
     juce::ValueTree patternsToTree() const;
     void patternsFromTree (const juce::ValueTree&);
-    bool savePatternFile (const juce::File&) const;   // pattern sets: all 16 slots + song (.decupat)
-    bool loadPatternFile (const juce::File&);
+
+    // Pattern files (.decupat, message thread). A pattern SET holds all 16 slots + the song; a single
+    // PATTERN file holds one slot and loads into whichever slot you pick. Named saves go to
+    // getPatternFolder(), like patches; the editor shows the set's name and a * when it has changed.
     static juce::File getPatternFolder();
     static constexpr const char* patternFileExtension = ".decupat";
+    struct PatternFileInfo { juce::File file; juce::String name; bool single = false; };
+    static std::vector<PatternFileInfo> listPatternFiles();
+    static juce::File patternFileFor (const juce::String& name) { return getPatternFolder().getChildFile (name).withFileExtension (patternFileExtension); }
+    bool savePatternSet (const juce::File&);                 // all slots + song; becomes the current set
+    bool saveSinglePattern (int slot, const juce::File&);    // one slot
+    enum class PatternLoad { Failed, Set, Single };
+    PatternLoad loadPatternFile (const juce::File&, int slotForSingle);   // a set replaces everything
+    void newPatternSet();                                    // clear every slot and the song
+    juce::String getPatternSetName() const   { return patternSetName; }
+    bool patternsModified() const;
+    void markPatternsSaved();                                // current contents = what's on disk
 
     //==============================================================================
     // Output meters (peak, linear) for the editor.
@@ -163,6 +176,12 @@ private:
     static constexpr const char* uiBarProperty   = "uiBar";
     static constexpr const char* slotKeysProperty = "slotKeys";
     static constexpr const char* sequencerTag    = "Sequencer";
+    static constexpr const char* patternSetProperty = "patternSetName";
+    static constexpr const char* patternSetModifiedProperty = "patternSetModified";
+    juce::String patternContent() const;
+    static void patternFromTree (const juce::ValueTree& patternNode, decu::Pattern&);     // the patterns + song, without view state (for "modified")
+    juce::String patternSetName, patternSnapshot;
+    bool patternsForcedModified = false;
     static constexpr const char* patchNameProperty = "patchName";
     static constexpr const char* patchModifiedProperty = "patchModified";
     static constexpr int numCcs = 120;    // CC 120-127 are channel-mode messages, never mapped

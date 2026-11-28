@@ -144,6 +144,9 @@ SeqView::Hit SeqView::hitAt (juce::Point<int> pi) const
     for (int i = 0; i < numHeaderItems; ++i)
         if (headerRect (i).contains (p)) return { header[i] };
 
+    if (setLcdRect().contains (p))  return { Region::SetLcd };
+    if (setSaveRect().contains (p)) return { Region::SetSave };
+    if (setLoadRect().contains (p)) return { Region::SetLoad };
     if (songToggleRect().contains (p)) return { Region::SongToggle };
     for (int i = 0; i < decu::kSongLength; ++i)
         if (songRect (i).expanded (1.5f, 2.0f).contains (p)) return { Region::Song, i };
@@ -306,14 +309,25 @@ void SeqView::showSlotMenu (int slot)
                   lines, clip.kind == 2);
     m.addItem (4, "Clear pattern");
     m.addSeparator();
-    m.addItem (6, "Save pattern set (all 16 slots + song)...");
-    m.addItem (7, "Load pattern set...");
-    m.addItem (8, "Open pattern folder");
+    m.addItem (6, "Save pattern " + juce::String (slot + 1) + " as...");
+    juce::PopupMenu singles;
+    const auto files = Decu6000AudioProcessor::listPatternFiles();
+    for (int i = 0; i < static_cast<int> (files.size()); ++i)
+        if (files[static_cast<size_t> (i)].single)
+            singles.addItem (1000 + i, files[static_cast<size_t> (i)].name);
+    singles.addSeparator();
+    singles.addItem (7, "From a file anywhere...");
+    m.addSubMenu ("Load a pattern into slot " + juce::String (slot + 1), singles);
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (slotRect (slot).toNearestInt())),
-                     [safe = juce::Component::SafePointer<SeqView> (this), slot] (int r)
+                     [safe = juce::Component::SafePointer<SeqView> (this), slot, files] (int r)
                      {
                          if (safe == nullptr || r == 0) return;
+                         if (r >= 1000 && r < 1000 + static_cast<int> (files.size()))
+                         {
+                             safe->loadFile (files[static_cast<size_t> (r - 1000)].file, slot);
+                             return;
+                         }
                          auto& proc = safe->ctx.proc;
                          auto& sq = safe->seq;
                          auto& c = clipboard();
@@ -329,57 +343,247 @@ void SeqView::showSlotMenu (int slot)
                          if (r >= 300 && r < 300 + decu::kSeqTracks && c.kind == 2)
                              sq.patterns[static_cast<size_t> (slot)].copyTrack (c.pattern, c.track, r - 300);
                          if (r == 4) sq.patterns[static_cast<size_t> (slot)].clear();
-                         if (r == 6) safe->savePatternSet();
-                         if (r == 7) safe->loadPatternSet();
-                         if (r == 8)
-                         {
-                             const auto folder = Decu6000AudioProcessor::getPatternFolder();
-                             folder.createDirectory();
-                             folder.startAsProcess();
-                         }
+                         if (r == 6) safe->saveSingleAs (slot);
+                         if (r == 7) safe->importFile (slot);
                          safe->changed();
                          safe->repaint();
                      });
 }
 
-void SeqView::savePatternSet()
+//==============================================================================
+// pattern files
+void SeqView::confirmThen (const juce::String& title, const juce::String& message, const juce::String& button,
+                           std::function<void()> action)
+{
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                      .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                      .withTitle (title).withMessage (message)
+                                      .withButton (button).withButton ("CANCEL")
+                                      .withAssociatedComponent (this),
+                                  [safe = juce::Component::SafePointer<SeqView> (this), action] (int r)
+                                  { if (safe != nullptr && r == 1) action(); });
+}
+
+void SeqView::askName (const juce::String& title, const juce::String& initial, std::function<void (juce::String)> done)
+{
+    auto* w = new juce::AlertWindow (title, "Name:", juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("name", initial);
+    w->addButton ("SAVE", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("CANCEL", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create (
+        [safe = juce::Component::SafePointer<SeqView> (this), w, done] (int result)
+        {
+            if (safe == nullptr || result != 1) return;
+            const auto name = PatchManager::sanitiseName (w->getTextEditorContents ("name"));
+            if (name.isEmpty()) { safe->ctx.setLcd ("THE NAME CAN'T BE EMPTY", pink); return; }
+            done (name);
+        }), true);
+}
+
+void SeqView::overwriteCheckThen (const juce::String& name, bool isCurrentSet, std::function<void()> action)
+{
+    if (Decu6000AudioProcessor::patternFileFor (name).existsAsFile() && ! isCurrentSet)
+        confirmThen ("REPLACE FILE?", "A pattern file called \"" + name + "\" already exists. Replace it?", "REPLACE", action);
+    else
+        action();
+}
+
+void SeqView::saveSetTo (const juce::File& file)
+{
+    if (ctx.proc.savePatternSet (file))
+        ctx.setLcd ("PATTERNS SAVED: " + file.getFileNameWithoutExtension().toUpperCase(), orange);
+    else
+        ctx.setLcd ("COULDN'T SAVE - CHECK THE PATTERN FOLDER", pink);
+    setModified = ctx.proc.patternsModified();
+    changed();
+    repaint();
+}
+
+void SeqView::saveSetAs()
+{
+    const auto current = ctx.proc.getPatternSetName();
+    askName ("SAVE PATTERN SET", current.isNotEmpty() ? current : juce::String ("MY PATTERNS"),
+             [safe = juce::Component::SafePointer<SeqView> (this)] (juce::String name)
+             {
+                 if (safe == nullptr) return;
+                 safe->overwriteCheckThen (name, name == safe->ctx.proc.getPatternSetName(), [safe, name]
+                 {
+                     if (safe != nullptr) safe->saveSetTo (Decu6000AudioProcessor::patternFileFor (name));
+                 });
+             });
+}
+
+void SeqView::saveSingleAs (int slot)
+{
+    askName ("SAVE PATTERN " + juce::String (slot + 1), "PATTERN " + juce::String (slot + 1),
+             [safe = juce::Component::SafePointer<SeqView> (this), slot] (juce::String name)
+             {
+                 if (safe == nullptr) return;
+                 safe->overwriteCheckThen (name, false, [safe, name, slot]
+                 {
+                     if (safe == nullptr) return;
+                     if (safe->ctx.proc.saveSinglePattern (slot, Decu6000AudioProcessor::patternFileFor (name)))
+                         safe->ctx.setLcd ("PATTERN " + juce::String (slot + 1) + " SAVED: " + name, orange);
+                     else
+                         safe->ctx.setLcd ("COULDN'T SAVE - CHECK THE PATTERN FOLDER", pink);
+                 });
+             });
+}
+
+void SeqView::loadFile (const juce::File& file, int slotForSingle)
+{
+    auto doLoad = [safe = juce::Component::SafePointer<SeqView> (this), file, slotForSingle]
+    {
+        if (safe == nullptr) return;
+        const auto result = safe->ctx.proc.loadPatternFile (file, slotForSingle);
+        const auto name = file.getFileNameWithoutExtension().toUpperCase();
+        if (result == Decu6000AudioProcessor::PatternLoad::Set)
+            safe->ctx.setLcd ("PATTERN SET LOADED: " + name, orange);
+        else if (result == Decu6000AudioProcessor::PatternLoad::Single)
+            safe->ctx.setLcd ("PATTERN " + juce::String (slotForSingle + 1) + " <- " + name, orange);
+        else
+            safe->ctx.setLcd ("COULDN'T READ THAT PATTERN FILE", pink);
+        safe->setModified = safe->ctx.proc.patternsModified();
+        safe->changed();
+        safe->repaint();
+    };
+
+    // a set replaces all 16 slots and the song: ask first if there are unsaved changes
+    const auto head = file.loadFileAsString().substring (0, 300);
+    const bool single = head.contains ("kind=\"pattern\"");
+    if (! single && ctx.proc.patternsModified())
+        confirmThen ("LOAD PATTERN SET?", "This replaces all 16 patterns and the song. Your unsaved changes will be lost.", "LOAD", doLoad);
+    else if (single && ! pattern().isEmpty() && slotForSingle == viewedSlot())
+        confirmThen ("REPLACE PATTERN " + juce::String (slotForSingle + 1) + "?", "Pattern " + juce::String (slotForSingle + 1)
+                         + " isn't empty. Replace it with \"" + file.getFileNameWithoutExtension().toUpperCase() + "\"?", "REPLACE", doLoad);
+    else
+        doLoad();
+}
+
+void SeqView::exportSet()
 {
     auto folder = Decu6000AudioProcessor::getPatternFolder();
     folder.createDirectory();
-    chooser = std::make_unique<juce::FileChooser> ("Save pattern set", folder.getChildFile ("MY PATTERNS").withFileExtension (Decu6000AudioProcessor::patternFileExtension),
+    const auto name = ctx.proc.getPatternSetName();
+    chooser = std::make_unique<juce::FileChooser> ("Save pattern set to a file",
+                                                   folder.getChildFile (name.isNotEmpty() ? name : juce::String ("MY PATTERNS"))
+                                                         .withFileExtension (Decu6000AudioProcessor::patternFileExtension),
                                                    juce::String ("*") + Decu6000AudioProcessor::patternFileExtension);
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
                           [safe = juce::Component::SafePointer<SeqView> (this)] (const juce::FileChooser& fc)
                           {
-                              if (safe == nullptr || fc.getResult() == juce::File()) return;
-                              const auto file = fc.getResult().withFileExtension (Decu6000AudioProcessor::patternFileExtension);
-                              if (safe->ctx.proc.savePatternFile (file))
-                                  safe->ctx.setLcd ("PATTERNS SAVED: " + file.getFileNameWithoutExtension(), orange);
-                              else
-                                  safe->ctx.setLcd ("COULDN'T SAVE THE PATTERN FILE", pink);
+                              if (safe != nullptr && fc.getResult() != juce::File())
+                                  safe->saveSetTo (fc.getResult().withFileExtension (Decu6000AudioProcessor::patternFileExtension));
                           });
 }
 
-void SeqView::loadPatternSet()
+void SeqView::importFile (int slotForSingle)
 {
     auto folder = Decu6000AudioProcessor::getPatternFolder();
     folder.createDirectory();
-    chooser = std::make_unique<juce::FileChooser> ("Load pattern set (replaces all 16 slots and the song)", folder,
+    chooser = std::make_unique<juce::FileChooser> ("Load a pattern set or pattern", folder,
                                                    juce::String ("*") + Decu6000AudioProcessor::patternFileExtension);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [safe = juce::Component::SafePointer<SeqView> (this)] (const juce::FileChooser& fc)
+                          [safe = juce::Component::SafePointer<SeqView> (this), slotForSingle] (const juce::FileChooser& fc)
                           {
-                              if (safe == nullptr || fc.getResult() == juce::File()) return;
-                              if (safe->ctx.proc.loadPatternFile (fc.getResult()))
-                              {
-                                  safe->ctx.setLcd ("PATTERNS LOADED: " + fc.getResult().getFileNameWithoutExtension(), orange);
-                                  safe->changed();
-                              }
-                              else
-                                  safe->ctx.setLcd ("COULDN'T READ THAT PATTERN FILE", pink);
-                              safe->repaint();
+                              if (safe != nullptr && fc.getResult() != juce::File())
+                                  safe->loadFile (fc.getResult(), slotForSingle);
                           });
+}
+
+void SeqView::showSaveMenu()
+{
+    const auto name = ctx.proc.getPatternSetName();
+    const int slot = viewedSlot();
+    juce::PopupMenu m;
+    m.addSectionHeader ("SAVE PATTERNS");
+    m.addItem (1, name.isNotEmpty() ? "Save set \"" + name + "\"" : juce::String ("Save set..."));
+    m.addItem (2, "Save set as...");
+    m.addItem (3, "Save pattern " + juce::String (slot + 1) + " only, as...");
+    m.addSeparator();
+    m.addItem (4, "Save set to a file anywhere...");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (setSaveRect().toNearestInt())),
+                     [safe = juce::Component::SafePointer<SeqView> (this), name, slot] (int r)
+                     {
+                         if (safe == nullptr) return;
+                         if (r == 1)
+                         {
+                             if (name.isNotEmpty()) safe->saveSetTo (Decu6000AudioProcessor::patternFileFor (name));
+                             else                   safe->saveSetAs();
+                         }
+                         if (r == 2) safe->saveSetAs();
+                         if (r == 3) safe->saveSingleAs (slot);
+                         if (r == 4) safe->exportSet();
+                     });
+}
+
+void SeqView::showLoadMenu()
+{
+    const auto files = Decu6000AudioProcessor::listPatternFiles();   // re-read: picks up saves from other instances
+    const auto current = ctx.proc.getPatternSetName();
+    const int slot = viewedSlot();
+    juce::PopupMenu m;
+    m.addSectionHeader ("PATTERN SETS (ALL 16 SLOTS + SONG)");
+    bool anySet = false, anySingle = false;
+    for (int i = 0; i < static_cast<int> (files.size()); ++i)
+        if (const auto& f = files[static_cast<size_t> (i)]; ! f.single)
+        {
+            anySet = true;
+            m.addItem (1000 + i, f.name, true, f.name == current);
+        }
+    if (! anySet)
+        m.addItem (-1, "(none saved yet - use SAVE)", false);
+    m.addSectionHeader ("SINGLE PATTERNS (INTO SLOT " + juce::String (slot + 1) + ")");
+    for (int i = 0; i < static_cast<int> (files.size()); ++i)
+        if (files[static_cast<size_t> (i)].single)
+        {
+            anySingle = true;
+            m.addItem (1000 + i, files[static_cast<size_t> (i)].name);
+        }
+    if (! anySingle)
+        m.addItem (-2, "(none saved yet)", false);
+    m.addSeparator();
+    m.addItem (1, "New set (clear all patterns and the song)...");
+    m.addItem (2, "Load from a file anywhere...");
+    m.addItem (3, "Delete set \"" + current + "\"...", current.isNotEmpty() && Decu6000AudioProcessor::patternFileFor (current).existsAsFile());
+    m.addItem (4, "Open pattern folder");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (setLoadRect().toNearestInt())),
+                     [safe = juce::Component::SafePointer<SeqView> (this), current, slot, files] (int r)
+                     {
+                         if (safe == nullptr) return;
+                         if (r >= 1000 && r < 1000 + static_cast<int> (files.size()))
+                         {
+                             const auto& f = files[static_cast<size_t> (r - 1000)];
+                             safe->loadFile (f.file, f.single ? slot : -1);
+                             return;
+                         }
+                         if (r == 1)
+                             safe->confirmThen ("NEW PATTERN SET?", "Clear all 16 patterns and the song?"
+                                                    + juce::String (safe->ctx.proc.patternsModified() ? " Your unsaved changes will be lost." : ""),
+                                                "CLEAR", [safe]
+                                                {
+                                                    if (safe == nullptr) return;
+                                                    safe->ctx.proc.newPatternSet();
+                                                    safe->setModified = false;
+                                                    safe->ctx.setLcd ("NEW PATTERN SET", orange);
+                                                    safe->changed();
+                                                });
+                         if (r == 2) safe->importFile (slot);
+                         if (r == 3)
+                             safe->confirmThen ("DELETE PATTERN SET?", "Delete the file \"" + current + "\"? The patterns stay loaded.", "DELETE", [safe, current]
+                                                {
+                                                    if (safe == nullptr) return;
+                                                    if (Decu6000AudioProcessor::patternFileFor (current).deleteFile())
+                                                        safe->ctx.setLcd ("DELETED: " + current, orange);
+                                                });
+                         if (r == 4)
+                         {
+                             const auto folder = Decu6000AudioProcessor::getPatternFolder();
+                             folder.createDirectory();
+                             folder.startAsProcess();
+                         }
+                     });
 }
 
 void SeqView::showSongMenu (int pos)
@@ -625,6 +829,9 @@ void SeqView::mouseDown (const juce::MouseEvent& e)
             break;
         case Region::Note: showNoteMenu (drag.index); break;
         case Region::SongToggle: seq.songMode = ! seq.songMode.load(); changed(); break;
+        case Region::SetSave: showSaveMenu(); break;
+        case Region::SetLcd:
+        case Region::SetLoad: showLoadMenu(); break;
         case Region::Song:
         {
             const int end = seq.songEnd();
@@ -776,6 +983,9 @@ void SeqView::mouseMove (const juce::MouseEvent& e)
         case Region::Song:     setTooltip ("Song: click past the end to add the pattern shown; click an entry to change, insert or delete it"); break;
         case Region::SongToggle: setTooltip ("Song mode: the DAW (or PLAY) plays the song list instead of one pattern"); break;
         case Region::Bar:      setTooltip ("Show bar " + juce::String (h.index + 1) + " of the pattern (steps " + juce::String (h.index * 16 + 1) + "-" + juce::String (h.index * 16 + 16) + ")"); break;
+        case Region::SetLcd:   setTooltip ("The pattern set: all 16 patterns and the song. * = changed since it was saved. Click to load another."); break;
+        case Region::SetSave:  setTooltip ("Save the pattern set (or just the pattern shown) to the pattern folder"); break;
+        case Region::SetLoad:  setTooltip ("Load a pattern set, or a single pattern into the slot shown; start a new set"); break;
         case Region::None:     setTooltip ({}); break;
     }
     repaint();
@@ -832,6 +1042,8 @@ void SeqView::tick()
     }
     if (keysChanged)
         changed();
+    if (blinkCounter % 10 == 0)
+        setModified = ctx.proc.patternsModified();
     if (isShowing())
         repaint();
 }
@@ -900,12 +1112,24 @@ void SeqView::paint (juce::Graphics& g)
     pill (g, headerRect (HClear), clearArmed > 0, clearArmed > 0 ? "SURE?" : "CLEAR", hover.region == Region::Clear, pink);
 
     // --- pattern slots, one above each column, trigger key under each
-    g.setColour (text);
-    g.setFont (mono (12.0f));
-    g.drawText ("PATTERN SLOTS", juce::Rectangle<float> (kLeft, kSlotY, 220.0f, 14.0f), juce::Justification::centredLeft);
-    g.setColour (dim);
-    g.setFont (mono (10.0f));
-    g.drawText ("HOLD A SLOT'S KEY TO PLAY IT", juce::Rectangle<float> (kLeft, kSlotY + 16.0f, 260.0f, 12.0f), juce::Justification::centredLeft);
+    {
+        // pattern set: name (+ * when changed), SAVE, LOAD
+        const auto r = setLcdRect();
+        g.setColour (lcdBg);
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (hover.region == Region::SetLcd ? cyan : cyan.withAlpha (0.45f));
+        g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+        const auto name = ctx.proc.getPatternSetName();
+        g.setColour (cyan);
+        g.setFont (mono (12.0f));
+        g.drawFittedText ("SET // " + (name.isNotEmpty() ? name : juce::String ("UNSAVED")) + (setModified && name.isNotEmpty() ? " *" : ""),
+                          r.reduced (8.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
+        pill (g, setSaveRect(), false, "SAVE", hover.region == Region::SetSave, orange);
+        pill (g, setLoadRect(), false, "LOAD", hover.region == Region::SetLoad, orange);
+        g.setColour (dim);
+        g.setFont (mono (10.0f));
+        g.drawText ("HOLD A SLOT'S KEY TO PLAY IT", juce::Rectangle<float> (kLeft, kSlotY + 26.0f, 300.0f, 12.0f), juce::Justification::centredLeft);
+    }
     for (int s = 0; s < decu::kPatternSlots; ++s)
     {
         const auto r = slotRect (s);

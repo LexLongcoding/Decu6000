@@ -16,7 +16,9 @@
 //  - note: pick a note or LEARN it from a pad
 //  - M / S / SW / R: mute, solo, swing (this line follows the pattern's swing), live roll (hold)
 //  - length: drag up/down, mouse wheel or right-click for a list
-//  - slot: click selects it, right-click for its trigger key, copy / paste, clear, pattern set files
+//  - slot: click selects it, right-click for its trigger key, copy / paste, clear, save / load that pattern
+//  - pattern set display + SAVE / LOAD (left of the slots): name the set, save it, load sets or single
+//    patterns from the pattern folder, start a new set, import / export files anywhere
 //  - SONG strip at the bottom: the song list (64 entries); click past the end adds the pattern shown,
 //    click an entry for pattern / LOOP / END / insert / delete; SONG MODE switches it on
 // Everything is painted by this one component and hit-tested by region.
@@ -42,7 +44,8 @@ public:
 
 private:
     enum class Region { None, Slot, Bar, Source, Tempo, RollRate, Swing, Play, Rec, Clear,
-                        Name, Note, Mute, Solo, SwingOn, Roll, Cell, Length, Song, SongToggle };
+                        Name, Note, Mute, Solo, SwingOn, Roll, Cell, Length, Song, SongToggle,
+                        SetLcd, SetSave, SetLoad };
     struct Hit { Region region = Region::None; int index = -1, column = -1; };
 
     enum HeaderItem { HClear, HRec, HPlay, HSwing, HRoll, HTempo, HSource, numHeaderItems };
@@ -58,6 +61,9 @@ private:
     juce::Rectangle<float> lengthRect (int track) const;
     juce::Rectangle<float> songRect (int pos) const;
     juce::Rectangle<float> songToggleRect() const;
+    juce::Rectangle<float> setLcdRect() const  { return { kLeft, kSlotY - 2.0f, 190.0f, 26.0f }; }
+    juce::Rectangle<float> setSaveRect() const { return { kLeft + 196.0f, kSlotY - 2.0f, 52.0f, 26.0f }; }
+    juce::Rectangle<float> setLoadRect() const { return { kLeft + 254.0f, kSlotY - 2.0f, 52.0f, 26.0f }; }
     float columnX (int column) const;
     float rowY (int track) const { return kTop + static_cast<float> (track) * kRowH; }
     int columnAtX (float x) const;
@@ -87,8 +93,18 @@ private:
     void showSourceMenu();
     void showTempoMenu();
     void showRollMenu();
-    void savePatternSet();
-    void loadPatternSet();
+    void showSaveMenu();
+    void showLoadMenu();
+    void saveSetAs();
+    void saveSetTo (const juce::File&);
+    void saveSingleAs (int slot);
+    void loadFile (const juce::File&, int slotForSingle);
+    void exportSet();
+    void importFile (int slotForSingle);
+    void confirmThen (const juce::String& title, const juce::String& message, const juce::String& button,
+                      std::function<void()> action);
+    void askName (const juce::String& title, const juce::String& initial, std::function<void (juce::String)> done);
+    void overwriteCheckThen (const juce::String& name, bool isCurrentSet, std::function<void()> action);
 
     static int velocityAtY (juce::Rectangle<float> cell, float y);
     static float barTop (juce::Rectangle<float> cell, int velocity);
@@ -105,6 +121,7 @@ private:
     float dragAccum = 0.0f, lastDragY = 0.0f;
     int clearArmed = 0, blinkCounter = 0, lastRecorded = 0;
     bool blink = false;
+    bool setModified = false;   // cached ~3x a second (comparing patterns isn't free)
     std::array<int, decu::kPatternSlots> lastKeys {};
     std::array<float, decu::kSeqTracks> flashLevel {};
     std::unique_ptr<juce::FileChooser> chooser;

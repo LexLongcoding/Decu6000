@@ -156,7 +156,12 @@ Ported from the sequencer in [Dzira](https://github.com/LexLongcoding/Dzira), dr
 - **Trigger keys**: each slot has a MIDI note (default 84-99) - hold it to play that pattern in time.
   **SOURCE** picks what plays the pads: Internal (sequencer), MIDI (notes) or Both.
 - **REC** writes pads you play into the playing pattern; copy / paste patterns and lines (between
-  instances too); pattern sets save to `.decupat` files.
+  instances too).
+- **Pattern save / load**: SAVE / LOAD next to the slots. Save the whole set (16 patterns + song) by
+  name, or a single pattern; load a set, or a single pattern into any slot. Small `.decupat` files in
+  the pattern folder, shared by the plug-in and the Standalone. The display shows `*` for unsaved changes.
+- **Standalone autosave**: the Standalone saves its state every couple of seconds while you work, so a
+  crash or forced quit doesn't lose your beat.
 - Patterns, song and trigger keys are saved with the **project**, not in patches.
 
 ## Offline voice test (no JUCE needed)

@@ -9,7 +9,11 @@
 - Follows the DAW's tempo, transport, loop and song position; **PLAY** runs it without the DAW.
 - **Trigger keys** (notes 84-99 by default) play a pattern while held; **SOURCE** chooses whether the
   sequencer, MIDI notes, or both play the pads; **REC** records your playing into the pattern.
-- Copy / paste patterns and lines, pattern set files (`.decupat`), all saved with your project.
+- **Pattern save / load:** SAVE / LOAD next to the slots - whole sets (16 patterns + song) by name, or
+  single patterns into any slot; `.decupat` files shared by the plug-in and the Standalone; a `*` shows
+  unsaved changes. Copy / paste patterns and lines too. Everything is also saved with your project.
+- **Standalone autosave:** the Standalone now saves its state every couple of seconds, so a crash or a
+  forced quit no longer loses your work (before, it only saved when the window was closed normally).
 - The manual has a new chapter on the sequencer.
 
 ## New in 0.9.1

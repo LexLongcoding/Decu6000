@@ -74,9 +74,19 @@ Designed around a 4x4 pad controller (Akai MPD18) but works with keyboards and D
   `<pad>_timing` = roll/shift, `lengths`, `swing`, `swingTracks`, `song`, `songMode`, `rollRate`,
   `selected`), properties `slotKeys`, `uiBar`. Pattern set files `.decupat` in
   `<user app data>/Decu6000/Patterns`. Older projects load with empty patterns.
+- Pattern files (owner request, "especially for the standalone"): SAVE / LOAD + set name display in SEQ VIEW.
+  `.decupat` = the `Sequencer` tree; a single pattern has `kind="pattern"` and one `Pattern` child
+  (`saveSinglePattern`, loads into any slot via `patternFromTree`, decoded off to the side). Named saves in
+  `getPatternFolder()` (like patches). "Modified" = `patternContent()` (tree without `selected`) differs
+  from the snapshot taken at load / save; project state keeps `patternSetName` + `patternSetModified`.
+  Loading a set asks first if there are unsaved changes.
+- Standalone autosave: JUCE's Standalone only saves state in `closeButtonPressed()`. The editor timer calls
+  `StandalonePluginHolder::getInstance()->savePluginState()` every 2 s when `getStateInformation()`
+  changed (`#if JucePlugin_Build_Standalone` + `isStandaloneApp()`; the holder is null in the VST3).
 - Tests: `Tests/sequencer_test.cpp` (24 timing tests, Dzira's 23 + a 16-track test). A plugin-level
   harness (own clock, DAW transport, mute/solo, trigger keys, SOURCE, key uniqueness, state round trip,
-  pattern files, old sessions, simulated mouse clicks on the grid; 34 checks) was run on Linux during
+  pattern files, set names / modified / single patterns / new set, old sessions, simulated mouse clicks on
+  the grid; 47 checks) was run on Linux during
   development (not in the repo, like the 0.9 dev-tests).
 
 ## Testing

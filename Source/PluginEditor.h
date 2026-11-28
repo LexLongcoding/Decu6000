@@ -91,6 +91,7 @@ private:
 
     std::array<int, PadMap::numPads> seenHits {};
     int seenLearnCount = 0, seenCcLearnCount = 0, tickCount = 0;
+    juce::MemoryBlock lastAutosave;   // Standalone autosave
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Decu6000AudioProcessorEditor)
 };
