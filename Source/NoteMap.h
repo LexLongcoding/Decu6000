@@ -62,6 +62,13 @@ public:
                 m.store (-1, std::memory_order_relaxed);
     }
 
+    // The note plays nothing any more (it became a pattern trigger key).
+    void clearNote (int note) noexcept
+    {
+        if (note >= 0 && note < numNotes)
+            map[static_cast<size_t> (note)].store (-1, std::memory_order_relaxed);
+    }
+
     // MIDI learn: this note now plays `pad`, replacing the pad's previous notes.
     // If another pad used this note, it gives it up.
     void learn (int note, int pad) noexcept

@@ -76,8 +76,33 @@ juce::AudioProcessorValueTreeState::ParameterLayout Decu6000AudioProcessor::crea
         layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { s.id, 1 }, s.name,
                                                                  range, s.def, attributesFor (s.unit)));
     }
+
+    // Sequencer (not in Params::specs, so patches and knob CC learn leave them alone)
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { seqSourceId, 1 }, "Seq Source",
+                                                              juce::StringArray { "Internal", "MIDI", "Both" }, 2));
+    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { seqTempoId, 1 }, "Seq Tempo",
+                                                             juce::NormalisableRange<float> (40.0f, 300.0f, 1.0f), 120.0f,
+                                                             juce::AudioParameterFloatAttributes().withLabel ("BPM")));
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { seqSyncId, 1 }, "Seq Sync Tempo", true));
+    for (int t = 0; t < decu::kSeqTracks; ++t)
+    {
+        const juce::String name (PadMap::names[static_cast<size_t> (t)]);
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { seqMuteId (t), 1 }, "Seq Mute " + name, false));
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { seqSoloId (t), 1 }, "Seq Solo " + name, false));
+    }
     return layout;
 }
+
+const char* Decu6000AudioProcessor::trackKey (int track)
+{
+    static constexpr const char* keys[decu::kSeqTracks] = {
+        "kick", "snare", "hhc", "hho", "lotom", "midtom", "hitom", "crash",
+        "ride", "perc1", "perc2", "burst", "crystal", "liquid", "breath", "digital" };
+    return keys[juce::jlimit (0, decu::kSeqTracks - 1, track)];
+}
+
+juce::String Decu6000AudioProcessor::seqMuteId (int track) { return juce::String ("seq_mute_") + trackKey (track); }
+juce::String Decu6000AudioProcessor::seqSoloId (int track) { return juce::String ("seq_solo_") + trackKey (track); }
 
 int Decu6000AudioProcessor::paramIndexForId (const juce::String& id)
 {
@@ -99,10 +124,24 @@ Decu6000AudioProcessor::Decu6000AudioProcessor()
     buildIndexTable();
     for (auto& c : ccToParam)
         c.store (-1);
+
+    seqSource = apvts.getRawParameterValue (seqSourceId);
+    seqTempo  = apvts.getRawParameterValue (seqTempoId);
+    seqSync   = apvts.getRawParameterValue (seqSyncId);
+    for (int t = 0; t < decu::kSeqTracks; ++t)
+    {
+        seqMutes[static_cast<size_t> (t)] = apvts.getRawParameterValue (seqMuteId (t));
+        seqSolos[static_cast<size_t> (t)] = apvts.getRawParameterValue (seqSoloId (t));
+    }
+    for (int s = 0; s < decu::kPatternSlots; ++s)
+        slotKeys[static_cast<size_t> (s)].store (firstSlotKey + s);
+    noteHolds.fill (-1);
+    markPatternsSaved();   // empty patterns count as "not modified"
 }
 
 void Decu6000AudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    currentRate = sampleRate > 0.0 ? sampleRate : 44100.0;
     sendBuffer.assign (static_cast<size_t> (juce::jmax (1, samplesPerBlock)), 0.0f);
     reverb.prepare (sampleRate, samplesPerBlock);
     crystal.prepare (sampleRate);
@@ -292,14 +331,19 @@ void Decu6000AudioProcessor::resetAllVoices()
     numPending = 0;
 }
 
-// Handles one MIDI message at sample `pos` of the current block. Note-ons become
-// trigger events (possibly dropped or delayed by the Bio-Neural Engine).
-void Decu6000AudioProcessor::handleMidi (const juce::MidiMessage& m, int pos, int numSamples)
+// Handles one MIDI message at sample `pos` of the current block. Note-ons on a pattern trigger key hold
+// that slot in the sequencer; other note-ons become trigger events (possibly dropped or delayed by the
+// Bio-Neural Engine). `fire` is the sequencer's hit callback (a late trigger key can catch a step).
+template <typename Fire>
+void Decu6000AudioProcessor::handleMidi (const juce::MidiMessage& m, int pos, int numSamples,
+                                         decu::Sequencer::Source source, Fire& fire)
 {
     if (m.isAllNotesOff() || m.isAllSoundOff())
     {
         resetAllVoices();
         numEvents = 0;
+        sequencer.allKeysUp();
+        noteHolds.fill (-1);
         return;
     }
 
@@ -309,33 +353,68 @@ void Decu6000AudioProcessor::handleMidi (const juce::MidiMessage& m, int pos, in
         return;
     }
 
+    if (m.isNoteOff())
+    {
+        // undo exactly what this note's note-on did, even if the keys changed in between
+        auto& hold = noteHolds[static_cast<size_t> (m.getNoteNumber())];
+        if (hold >= 0)
+            sequencer.keyUp (hold);
+        hold = -1;
+        return;
+    }
+
     if (! m.isNoteOn())
         return;
 
     const int note = m.getNoteNumber();
 
+    // Trigger key learn: the next note becomes the slot's key (and doesn't start it playing).
+    if (const int slot = learnSlot.exchange (-1); slot >= 0)
+    {
+        assignSlotKey (slot, note);
+        lastLearnedNote.store (note);
+        learnCount.fetch_add (1);
+        return;
+    }
+
     // Pad learn: the first note after a pad is armed gets assigned to it.
     const int armed = learnPad.exchange (-1);
     if (armed >= 0)
     {
+        for (auto& k : slotKeys)                 // a pad takes the note from a trigger key
+            if (k.load() == note) k.store (-1);
         noteMap.learn (note, armed);
         lastLearnedNote.store (note);
         learnCount.fetch_add (1);
     }
 
-    const int pad = noteMap.padForNote (note);
-    if (pad < 0)
+    if (const int slot = slotForNote (note); slot >= 0)
+    {
+        noteHolds[static_cast<size_t> (note)] = static_cast<int8_t> (slot);
+        sequencer.keyDown (slot, pos, currentRate, fire);
         return;
+    }
 
+    const int pad = noteMap.padForNote (note);
+    if (pad < 0 || (source == decu::Sequencer::SourceInternal && armed < 0))
+        return;   // SOURCE = Internal: pads play from the sequencer only
+
+    queueHit (pos, pad, m.getFloatVelocity(), numSamples);
+    if (recEnabled.load (std::memory_order_relaxed) && sequencer.recordHit (pad, pos, static_cast<uint8_t> (m.getVelocity())))
+        recordedHits.fetch_add (1, std::memory_order_relaxed);
+}
+
+void Decu6000AudioProcessor::queueHit (int pos, int pad, float velocity, int numSamples)
+{
     int delay = 0;
     if (! engine.onHit (delay))      // PROB dropped this hit
         return;
 
     const int t = pos + delay;
     if (t < numSamples || numPending >= static_cast<int> (pending.size()))
-        addEvent (juce::jmin (t, numSamples - 1), pad, m.getFloatVelocity());
+        addEvent (juce::jlimit (0, juce::jmax (0, numSamples - 1), t), pad, velocity);
     else
-        pending[static_cast<size_t> (numPending++)] = { sampleClock + t, pad, m.getFloatVelocity() };
+        pending[static_cast<size_t> (numPending++)] = { sampleClock + t, pad, velocity };
 }
 
 void Decu6000AudioProcessor::addEvent (int pos, int pad, float vel)
@@ -413,6 +492,42 @@ void Decu6000AudioProcessor::triggerPad (int pad, float vel)
     }
 }
 
+int Decu6000AudioProcessor::slotForNote (int note) const noexcept
+{
+    if (note < 0)
+        return -1;
+    for (int s = 0; s < decu::kPatternSlots; ++s)
+        if (slotKeys[static_cast<size_t> (s)].load (std::memory_order_relaxed) == note)
+            return s;
+    return -1;
+}
+
+void Decu6000AudioProcessor::assignSlotKey (int slot, int note)
+{
+    if (slot < 0 || slot >= decu::kPatternSlots)
+        return;
+    note = juce::jlimit (-1, 127, note);
+    const int old = slotKeys[static_cast<size_t> (slot)].load();
+    for (int s = 0; s < decu::kPatternSlots; ++s)
+        if (s != slot && note >= 0 && slotKeys[static_cast<size_t> (s)].load() == note)
+            slotKeys[static_cast<size_t> (s)].store (old);   // swap with the slot that had this key
+    slotKeys[static_cast<size_t> (slot)].store (note);
+    noteMap.clearNote (note);   // keys stay unique: the note no longer plays a pad
+}
+
+void Decu6000AudioProcessor::resetSlotKeys()
+{
+    for (int s = 0; s < decu::kPatternSlots; ++s)
+        slotKeys[static_cast<size_t> (s)].store (-1);
+    for (int s = 0; s < decu::kPatternSlots; ++s)
+        assignSlotKey (s, firstSlotKey + s);
+}
+
+void Decu6000AudioProcessor::markStateChanged()
+{
+    updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+}
+
 void Decu6000AudioProcessor::auditionPad (int pad)
 {
     if (pad >= 0 && pad < PadMap::numPads)
@@ -456,10 +571,110 @@ void Decu6000AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         }
     };
 
-    // 1) gather this block's hits: MIDI note-ons (via the engine) + delayed hits now due
+    // 1) gather this block's hits: sequencer steps and MIDI note-ons (both via the engine) + delayed hits now due
     numEvents = 0;
+    decu::Sequencer::Transport transport;
+    if (auto* host = getPlayHead())
+    {
+        if (auto position = host->getPosition())
+        {
+            if (auto bpm = position->getBpm(); bpm && *bpm > 0.0)
+            {
+                hostBpm = *bpm;
+                hostTempoKnown = true;
+            }
+            transport.playing = position->getIsPlaying();
+            if (auto ppq = position->getPpqPosition())
+                transport.ppq = *ppq;
+            else
+                transport.playing = false;
+            transport.looping = position->getIsLooping();
+            if (auto loop = position->getLoopPoints())
+            {
+                transport.loopStart = loop->ppqStart;
+                transport.loopEnd = loop->ppqEnd;
+            }
+        }
+    }
+
+    // tempo: the DAW's while it plays (to stay on its bars); otherwise the DAW's if SYNC is on and it
+    // reports one, else the own TEMPO
+    const bool syncTempo = seqSync->load() > 0.5f;
+    const double tempo = (transport.playing || (syncTempo && hostTempoKnown)) ? hostBpm : static_cast<double> (seqTempo->load());
+    transport.ppqPerSample = tempo / 60.0 / currentRate;
+    uiTempo = tempo;
+    uiHostTempoKnown = hostTempoKnown;
+
+    // DAW start or stop takes over from the PLAY button; stopping also ends pattern play
+    const bool hostPlaying = transport.playing;
+    if (hostPlaying != wasTransportPlaying)
+    {
+        if (! hostPlaying)
+        {
+            sequencer.allKeysUp();
+            noteHolds.fill (-1);
+        }
+        playRequested = false;
+    }
+    wasTransportPlaying = hostPlaying;
+
+    // DAW stopped: run on the own clock while PLAY is on or a trigger key is held, from step 1 each time
+    bool freeRun = false;
+    if (! hostPlaying)
+    {
+        const bool play = playRequested.load();
+        if (play || sequencer.hasHeldKeys())
+        {
+            if (! freeRunning)
+                freePpq = 0.0;
+            freeRun = true;
+            transport.playing = true;
+            transport.ppq = freePpq;
+            transport.looping = false;
+            transport.freeRunning = true;
+            transport.playSelected = play;
+            freePpq += numSamples * transport.ppqPerSample;
+        }
+    }
+    freeRunning = freeRun;
+    uiFreeRunning = freeRun;
+
+    const auto source = static_cast<decu::Sequencer::Source> (juce::jlimit (0, 2, juce::roundToInt (seqSource->load())));
+    uint32_t muteMask = 0, soloMask = 0;
+    for (int t = 0; t < decu::kSeqTracks; ++t)
+    {
+        if (seqMutes[static_cast<size_t> (t)]->load (std::memory_order_relaxed) > 0.5f) muteMask |= 1u << t;
+        if (seqSolos[static_cast<size_t> (t)]->load (std::memory_order_relaxed) > 0.5f) soloMask |= 1u << t;
+    }
+    if (soloMask != 0)
+        muteMask |= ~soloMask;   // any track soloed: only soloed tracks play (sequencer only, like mute)
+    sequencer.beginBlock (transport, numSamples, source, muteMask);
+
+    // live roll pressed while nothing plays: one hit each
+    if (const auto shots = rollShots.exchange (0); shots != 0 && ! transport.playing)
+        for (int t = 0; t < decu::kSeqTracks; ++t)
+            if ((shots >> t) & 1u)
+                queueHit (0, t, 100.0f / 127.0f, numSamples);
+
+    auto fire = [this, numSamples] (int sample, int track, uint8_t velocity)
+    {
+        queueHit (sample, track, static_cast<float> (velocity) / 127.0f, numSamples);
+    };
+
+    int seqPos = 0;
     for (const auto meta : midi)
-        handleMidi (meta.getMessage(), juce::jlimit (0, juce::jmax (0, numSamples - 1), meta.samplePosition), numSamples);
+    {
+        const int at = juce::jlimit (0, juce::jmax (0, numSamples - 1), meta.samplePosition);
+        if (at > seqPos)   // steps strictly before this event, then the event (so a key at a step's sample catches it)
+        {
+            sequencer.run (seqPos, at, fire);
+            seqPos = at;
+        }
+        handleMidi (meta.getMessage(), at, numSamples, source, fire);
+    }
+    sequencer.run (seqPos, numSamples, fire);
+    if (sequencer.songFinished.exchange (false) && freeRun)
+        playRequested = false;   // a song's END stops the own clock
 
     for (int i = 0; i < numPending;)
     {
@@ -563,6 +778,16 @@ void Decu6000AudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty (uiScaleProperty, uiScale, nullptr);
     state.setProperty (patchNameProperty, patches.getCurrentName(), nullptr);
     state.setProperty (patchModifiedProperty, patches.isModified(), nullptr);
+    state.setProperty (uiBarProperty, uiBar, nullptr);
+    state.setProperty (patternSetProperty, patternSetName, nullptr);
+    state.setProperty (patternSetModifiedProperty, patternsModified(), nullptr);
+    {
+        juce::StringArray keys;
+        for (int s = 0; s < decu::kPatternSlots; ++s)
+            keys.add (juce::String (getSlotKey (s)));
+        state.setProperty (slotKeysProperty, keys.joinIntoString (","), nullptr);
+    }
+    state.appendChild (patternsToTree(), nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -578,18 +803,266 @@ void Decu6000AudioProcessor::setStateInformation (const void* data, int sizeInBy
             if (mapText.isEmpty() || ! noteMap.fromString (mapText.toStdString()))
                 noteMap.applyLayout (NoteMap::Layout::PadsFrom36);   // older sessions / bad data
             ccMapFromString (state.getProperty (ccMapProperty).toString());
-            uiView  = juce::jlimit (0, 1, static_cast<int> (state.getProperty (uiViewProperty, 0)));
+            uiView  = juce::jlimit (0, 2, static_cast<int> (state.getProperty (uiViewProperty, 0)));
+            uiBar   = juce::jlimit (0, 3, static_cast<int> (state.getProperty (uiBarProperty, 0)));
+
+            // sequencer: patterns + song (older sessions have none: empty patterns), trigger keys
+            auto seqTree = state.getChildWithName (sequencerTag);
+            patternsFromTree (seqTree);
+            state.removeChild (seqTree, nullptr);
+            patternSetName = state.getProperty (patternSetProperty).toString();
+            markPatternsSaved();
+            patternsForcedModified = static_cast<bool> (state.getProperty (patternSetModifiedProperty, false));
+            for (int s = 0; s < decu::kPatternSlots; ++s)
+                slotKeys[static_cast<size_t> (s)].store (firstSlotKey + s);
+            if (state.hasProperty (slotKeysProperty))
+            {
+                const auto keys = juce::StringArray::fromTokens (state.getProperty (slotKeysProperty).toString(), ",", "");
+                for (int s = 0; s < decu::kPatternSlots && s < keys.size(); ++s)
+                    slotKeys[static_cast<size_t> (s)].store (juce::jlimit (-1, 127, keys[s].getIntValue()));
+            }
             uiScale = juce::jlimit (0.5f, 1.25f, static_cast<float> (state.getProperty (uiScaleProperty, 0.8f)));
 
             const auto patchName = state.getProperty (patchNameProperty).toString();
             const bool patchModified = state.getProperty (patchModifiedProperty, patchName.isEmpty());
 
             for (auto* p : { noteMapProperty, ccMapProperty, uiViewProperty, uiScaleProperty,
-                             patchNameProperty, patchModifiedProperty })
+                             patchNameProperty, patchModifiedProperty, uiBarProperty, slotKeysProperty,
+                             patternSetProperty, patternSetModifiedProperty })
                 state.removeProperty (p, nullptr);
             apvts.replaceState (state);
             patches.restoreSession (patchName, patchModified);   // after replaceState, which marks "modified"
         }
+}
+
+//==============================================================================
+// Patterns: only slots that differ from empty; steps as hex pairs (velocity, probability), like Dzira.
+juce::ValueTree Decu6000AudioProcessor::patternsToTree() const
+{
+    juce::ValueTree seq (sequencerTag);
+    seq.setProperty ("selected", sequencer.selectedSlot.load(), nullptr);
+    {
+        // song: entries as hex bytes (00-0f = pattern, fe = LOOP, ff = END), trailing ENDs left out
+        const int end = sequencer.songEnd();
+        juce::String song;
+        for (int i = 0; i < juce::jmin (end + 1, decu::kSongLength); ++i)
+            song << juce::String::toHexString (static_cast<int> (static_cast<uint8_t> (sequencer.song[static_cast<size_t> (i)].load()))).paddedLeft ('0', 2);
+        seq.setProperty ("song", song, nullptr);
+        seq.setProperty ("songMode", sequencer.songMode.load(), nullptr);
+        seq.setProperty ("rollRate", sequencer.rollRate.load(), nullptr);
+    }
+    for (int slot = 0; slot < decu::kPatternSlots; ++slot)
+    {
+        const auto& p = sequencer.patterns[static_cast<size_t> (slot)];
+        if (p.isEmpty())
+            continue;
+
+        juce::ValueTree pat ("Pattern");
+        pat.setProperty ("slot", slot, nullptr);
+        pat.setProperty ("swing", static_cast<int> (p.shuffle.load()), nullptr);
+        juce::StringArray lengths;
+        int swingMask = 0;
+        for (int t = 0; t < decu::kSeqTracks; ++t)
+        {
+            lengths.add (juce::String (static_cast<int> (p.length[t].load())));
+            if (p.swing[t].load()) swingMask |= 1 << t;
+
+            juce::String steps;
+            bool anyStep = false;
+            for (int st = 0; st < decu::kSeqSteps; ++st)
+            {
+                anyStep = anyStep || p.velocity[t][st].load() != 0 || p.probability[t][st].load() != 100;
+                steps << juce::String::toHexString (static_cast<int> (p.velocity[t][st].load())).paddedLeft ('0', 2)
+                      << juce::String::toHexString (static_cast<int> (p.probability[t][st].load())).paddedLeft ('0', 2);
+            }
+            if (anyStep)
+                pat.setProperty (trackKey (t), steps, nullptr);
+
+            // roll + shift: one hex pair per step, (roll << 4) | (shift + 7); only if any is set
+            juce::String timing;
+            bool anyTiming = false;
+            for (int st = 0; st < decu::kSeqSteps; ++st)
+            {
+                const int r = p.roll[t][st].load(), sh = p.shift[t][st].load();
+                anyTiming = anyTiming || r != 0 || sh != 0;
+                timing << juce::String::toHexString ((r << 4) | (sh + decu::kMaxShift)).paddedLeft ('0', 2);
+            }
+            if (anyTiming)
+                pat.setProperty (juce::String (trackKey (t)) + "_timing", timing, nullptr);
+        }
+        pat.setProperty ("lengths", lengths.joinIntoString (","), nullptr);
+        if (swingMask != (1 << decu::kSeqTracks) - 1)
+            pat.setProperty ("swingTracks", swingMask, nullptr);   // only written when a track has swing off
+        seq.appendChild (pat, nullptr);
+    }
+    return seq;
+}
+
+void Decu6000AudioProcessor::patternsFromTree (const juce::ValueTree& seq)
+{
+    for (auto& p : sequencer.patterns)
+        p.clear();
+    sequencer.clearSong();
+    sequencer.songMode = false;
+    if (! seq.isValid())
+        return;
+
+    sequencer.selectedSlot = juce::jlimit (0, decu::kPatternSlots - 1, static_cast<int> (seq.getProperty ("selected", 0)));
+    if (seq.hasProperty ("song"))
+    {
+        const auto song = seq.getProperty ("song").toString();
+        for (int i = 0; i < decu::kSongLength; ++i)
+        {
+            int8_t e = decu::kSongEnd;
+            if ((i + 1) * 2 <= song.length())
+            {
+                const int b = song.substring (i * 2, i * 2 + 2).getHexValue32();
+                e = b < decu::kPatternSlots ? static_cast<int8_t> (b) : (b == 0xfe ? decu::kSongLoop : decu::kSongEnd);
+            }
+            sequencer.song[static_cast<size_t> (i)] = e;
+        }
+    }
+    sequencer.songMode = static_cast<bool> (seq.getProperty ("songMode", false));
+    sequencer.rollRate = juce::jlimit (0, decu::kLiveRollRates - 1, static_cast<int> (seq.getProperty ("rollRate", 5)));
+
+    for (const auto& pat : seq)
+    {
+        if (! pat.hasType ("Pattern"))
+            continue;
+        const int slot = static_cast<int> (pat.getProperty ("slot", -1));
+        if (slot >= 0 && slot < decu::kPatternSlots)
+            patternFromTree (pat, sequencer.patterns[static_cast<size_t> (slot)]);
+    }
+}
+
+void Decu6000AudioProcessor::patternFromTree (const juce::ValueTree& pat, decu::Pattern& p)
+{
+    p.clear();
+    p.shuffle = static_cast<uint8_t> (juce::jlimit (0, 127, static_cast<int> (pat.getProperty ("swing", 0))));
+    const int swingMask = static_cast<int> (pat.getProperty ("swingTracks", (1 << decu::kSeqTracks) - 1));
+    const auto lengths = juce::StringArray::fromTokens (pat.getProperty ("lengths").toString(), ",", "");
+    for (int t = 0; t < decu::kSeqTracks; ++t)
+    {
+        p.swing[t] = ((swingMask >> t) & 1) != 0;
+        if (t < lengths.size())
+            p.length[t] = static_cast<uint8_t> (juce::jlimit (1, decu::kSeqSteps, lengths[t].getIntValue()));
+        const auto steps = pat.getProperty (trackKey (t)).toString();
+        for (int st = 0; st < decu::kSeqSteps && (st + 1) * 4 <= steps.length(); ++st)
+        {
+            p.velocity[t][st] = static_cast<uint8_t> (juce::jlimit (0, 127, steps.substring (st * 4, st * 4 + 2).getHexValue32()));
+            p.probability[t][st] = static_cast<uint8_t> (juce::jlimit (0, 100, steps.substring (st * 4 + 2, st * 4 + 4).getHexValue32()));
+        }
+        const auto timing = pat.getProperty (juce::String (trackKey (t)) + "_timing").toString();
+        for (int st = 0; st < decu::kSeqSteps && (st + 1) * 2 <= timing.length(); ++st)
+        {
+            const int b = timing.substring (st * 2, st * 2 + 2).getHexValue32();
+            p.roll[t][st] = static_cast<uint8_t> (juce::jlimit (0, decu::kRollOptions - 1, b >> 4));
+            p.shift[t][st] = static_cast<int8_t> (juce::jlimit (-decu::kMaxShift, decu::kMaxShift, (b & 15) - decu::kMaxShift));
+        }
+    }
+}
+
+juce::File Decu6000AudioProcessor::getPatternFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile ("Decu6000").getChildFile ("Patterns");
+}
+
+std::vector<Decu6000AudioProcessor::PatternFileInfo> Decu6000AudioProcessor::listPatternFiles()
+{
+    std::vector<PatternFileInfo> out;
+    auto files = getPatternFolder().findChildFiles (juce::File::findFiles, false, juce::String ("*") + patternFileExtension);
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b)
+               { return a.getFileNameWithoutExtension().compareNatural (b.getFileNameWithoutExtension()) < 0; });
+    for (const auto& f : files)
+    {
+        // a single pattern says so in its root tag; read just enough of the file to find out
+        const auto head = f.loadFileAsString().substring (0, 300);
+        out.push_back ({ f, f.getFileNameWithoutExtension().toUpperCase(), head.contains ("kind=\"pattern\"") });
+    }
+    return out;
+}
+
+juce::String Decu6000AudioProcessor::patternContent() const
+{
+    auto tree = patternsToTree();
+    tree.removeProperty ("selected", nullptr);   // picking a slot isn't a change to the patterns
+    return tree.toXmlString();
+}
+
+bool Decu6000AudioProcessor::patternsModified() const
+{
+    return patternsForcedModified || patternContent() != patternSnapshot;
+}
+
+void Decu6000AudioProcessor::markPatternsSaved()
+{
+    patternSnapshot = patternContent();
+    patternsForcedModified = false;
+}
+
+bool Decu6000AudioProcessor::savePatternSet (const juce::File& file)
+{
+    file.getParentDirectory().createDirectory();
+    auto xml = patternsToTree().createXml();
+    if (xml == nullptr || ! xml->writeTo (file))
+        return false;
+    patternSetName = file.getFileNameWithoutExtension().toUpperCase();
+    markPatternsSaved();
+    return true;
+}
+
+bool Decu6000AudioProcessor::saveSinglePattern (int slot, const juce::File& file)
+{
+    if (slot < 0 || slot >= decu::kPatternSlots)
+        return false;
+    // the set format with one pattern in it, marked as a single pattern
+    auto full = patternsToTree();
+    juce::ValueTree one (sequencerTag);
+    one.setProperty ("kind", "pattern", nullptr);
+    for (const auto& pat : full)
+        if (static_cast<int> (pat.getProperty ("slot", -1)) == slot)
+            one.appendChild (pat.createCopy(), nullptr);
+    file.getParentDirectory().createDirectory();
+    auto xml = one.createXml();
+    return xml != nullptr && xml->writeTo (file);
+}
+
+Decu6000AudioProcessor::PatternLoad Decu6000AudioProcessor::loadPatternFile (const juce::File& file, int slotForSingle)
+{
+    auto xml = juce::XmlDocument::parse (file);
+    if (xml == nullptr || ! xml->hasTagName (sequencerTag))
+        return PatternLoad::Failed;
+    const auto tree = juce::ValueTree::fromXml (*xml);
+
+    if (tree.getProperty ("kind").toString() == "pattern")
+    {
+        // one pattern: into the chosen slot, the rest stays
+        if (slotForSingle < 0 || slotForSingle >= decu::kPatternSlots)
+            return PatternLoad::Failed;
+        static decu::Pattern loaded;   // decoded off to the side (large; message thread only), then copied in
+        loaded.clear();
+        if (tree.getNumChildren() > 0)
+            patternFromTree (tree.getChild (0), loaded);
+        sequencer.patterns[static_cast<size_t> (slotForSingle)].copyFrom (loaded);
+        return PatternLoad::Single;
+    }
+
+    const int keepSelected = sequencer.selectedSlot.load();
+    patternsFromTree (tree);
+    sequencer.selectedSlot = keepSelected;
+    patternSetName = file.getFileNameWithoutExtension().toUpperCase();
+    markPatternsSaved();
+    return PatternLoad::Set;
+}
+
+void Decu6000AudioProcessor::newPatternSet()
+{
+    const int keepSelected = sequencer.selectedSlot.load();
+    patternsFromTree ({});
+    sequencer.selectedSlot = keepSelected;
+    patternSetName.clear();
+    markPatternsSaved();
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

@@ -21,6 +21,7 @@
 #include "NoteMap.h"
 #include "Parameters.h"
 #include "PatchManager.h"
+#include "Sequencer.h"
 #include <array>
 #include <atomic>
 
@@ -80,7 +81,66 @@ public:
     void clearCcForParam (int paramIndex);
     void clearAllCcs();
 
-    void cancelAllLearning()            { learnPad.store (-1); learnCcParam.store (-1); }
+    void cancelAllLearning()            { learnPad.store (-1); learnCcParam.store (-1); learnSlot.store (-1); }
+
+    //==============================================================================
+    // Step sequencer (SEQ VIEW). Ported from Dzira: 16 pattern slots x 16 tracks (one per pad) x 64 steps,
+    // locked to the DAW's transport, with Decu6000's own clock (PLAY) while the DAW is stopped.
+    decu::Sequencer sequencer;
+
+    // Sequencer parameters: automatable, saved with the project, NOT part of patches (patches are sounds).
+    static constexpr const char* seqSourceId = "seq_source";   // 0 Internal, 1 MIDI, 2 Both
+    static constexpr const char* seqTempoId  = "seq_tempo";    // own clock tempo, 40-300 BPM
+    static constexpr const char* seqSyncId   = "seq_sync";     // own clock follows the DAW's tempo if it reports one
+    static juce::String seqMuteId (int track);                 // "seq_mute_kick" ...
+    static juce::String seqSoloId (int track);
+    static const char* trackKey (int track);                   // "kick", "snare", ... (PadMap order)
+
+    // Pattern trigger keys: each slot has its own MIDI note (unique; taking another slot's key swaps them).
+    // Holding the key plays that slot in sync with the host. Defaults 84-99 (C5-D#6, middle C = C3), clear of every pad layout.
+    static constexpr int firstSlotKey = 84;
+    int  getSlotKey (int slot) const    { return slotKeys[static_cast<size_t> (slot)].load(); }
+    int  slotForNote (int note) const noexcept;
+    void assignSlotKey (int slot, int note);   // also takes the note away from any pad
+    void resetSlotKeys();
+    void armSlotLearn (int slot)        { learnPad.store (-1); learnCcParam.store (-1); learnSlot.store (slot); }   // -1 cancels
+    int  getArmedSlot() const           { return learnSlot.load(); }
+    void assignPadNote (int pad, int note)   // a pad takes this note (from any trigger key, too)
+    {
+        for (auto& k : slotKeys)
+            if (k.load() == note) k.store (-1);
+        noteMap.learn (note, pad);
+    }
+
+    std::atomic<bool> playRequested { false };    // PLAY: run on the own clock while the DAW is stopped
+    std::atomic<bool> uiFreeRunning { false };    // true while that clock runs
+    std::atomic<double> uiTempo { 120.0 };        // tempo in use
+    std::atomic<bool> uiHostTempoKnown { false };
+    std::atomic<bool> recEnabled { false };       // REC: played pads are written into the playing pattern
+    std::atomic<int> recordedHits { 0 };          // bumped on each recorded hit
+    std::atomic<uint32_t> rollShots { 0 };        // live roll pressed while nothing plays: one hit per bit
+
+    void markStateChanged();                      // tells the host the project changed (patterns aren't parameters)
+
+    juce::ValueTree patternsToTree() const;
+    void patternsFromTree (const juce::ValueTree&);
+
+    // Pattern files (.decupat, message thread). A pattern SET holds all 16 slots + the song; a single
+    // PATTERN file holds one slot and loads into whichever slot you pick. Named saves go to
+    // getPatternFolder(), like patches; the editor shows the set's name and a * when it has changed.
+    static juce::File getPatternFolder();
+    static constexpr const char* patternFileExtension = ".decupat";
+    struct PatternFileInfo { juce::File file; juce::String name; bool single = false; };
+    static std::vector<PatternFileInfo> listPatternFiles();
+    static juce::File patternFileFor (const juce::String& name) { return getPatternFolder().getChildFile (name).withFileExtension (patternFileExtension); }
+    bool savePatternSet (const juce::File&);                 // all slots + song; becomes the current set
+    bool saveSinglePattern (int slot, const juce::File&);    // one slot
+    enum class PatternLoad { Failed, Set, Single };
+    PatternLoad loadPatternFile (const juce::File&, int slotForSingle);   // a set replaces everything
+    void newPatternSet();                                    // clear every slot and the song
+    juce::String getPatternSetName() const   { return patternSetName; }
+    bool patternsModified() const;
+    void markPatternsSaved();                                // current contents = what's on disk
 
     //==============================================================================
     // Output meters (peak, linear) for the editor.
@@ -88,13 +148,16 @@ public:
     float getMeter (int channel) const  { return meters[static_cast<size_t> (channel & 1)].load (std::memory_order_relaxed); }
 
     // Editor state saved with the session (message thread only).
-    int   uiView  = 0;       // 0 = rack view, 1 = pad view
+    int   uiView  = 0;       // 0 = rack view, 1 = pad view, 2 = seq view
+    int   uiBar   = 0;       // bar shown in the seq view (0-3)
     float uiScale = 0.8f;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void updateVoiceParams();
-    void handleMidi (const juce::MidiMessage& m, int pos, int numSamples);
+    template <typename Fire>
+    void handleMidi (const juce::MidiMessage& m, int pos, int numSamples, decu::Sequencer::Source source, Fire& fire);
+    void queueHit (int pos, int pad, float velocity, int numSamples);   // through the Bio-Neural Engine
     void addEvent (int pos, int pad, float velocity);
     void resetAllVoices();
     void handleController (int cc, int value);
@@ -110,6 +173,15 @@ private:
     static constexpr const char* ccMapProperty   = "ccMap";
     static constexpr const char* uiViewProperty  = "uiView";
     static constexpr const char* uiScaleProperty = "uiScale";
+    static constexpr const char* uiBarProperty   = "uiBar";
+    static constexpr const char* slotKeysProperty = "slotKeys";
+    static constexpr const char* sequencerTag    = "Sequencer";
+    static constexpr const char* patternSetProperty = "patternSetName";
+    static constexpr const char* patternSetModifiedProperty = "patternSetModified";
+    juce::String patternContent() const;
+    static void patternFromTree (const juce::ValueTree& patternNode, decu::Pattern&);     // the patterns + song, without view state (for "modified")
+    juce::String patternSetName, patternSnapshot;
+    bool patternsForcedModified = false;
     static constexpr const char* patchNameProperty = "patchName";
     static constexpr const char* patchModifiedProperty = "patchModified";
     static constexpr int numCcs = 120;    // CC 120-127 are channel-mode messages, never mapped
@@ -138,6 +210,15 @@ private:
 
     std::atomic<int> learnPad { -1 }, learnCount { 0 }, lastLearnedNote { -1 };
     std::atomic<int> learnCcParam { -1 }, ccLearnCount { 0 }, lastLearnedCc { -1 };
+    std::atomic<int> learnSlot { -1 };
+    std::array<std::atomic<int>, decu::kPatternSlots> slotKeys;
+    std::array<int8_t, 128> noteHolds {};   // audio thread: slot each held note started (-1 none)
+    std::atomic<float>* seqSource = nullptr;
+    std::atomic<float>* seqTempo = nullptr;
+    std::atomic<float>* seqSync = nullptr;
+    std::array<std::atomic<float>*, decu::kSeqTracks> seqMutes {}, seqSolos {};
+    double currentRate = 44100.0, hostBpm = 120.0, freePpq = 0.0;
+    bool hostTempoKnown = false, wasTransportPlaying = false, freeRunning = false;
     std::array<std::atomic<int>, numCcs> ccToParam;
     std::array<std::atomic<int>, PadMap::numPads> hitCount {};
     std::array<std::atomic<bool>, PadMap::numPads> pendingAudition {};

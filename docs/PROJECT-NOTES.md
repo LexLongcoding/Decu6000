@@ -1,6 +1,6 @@
 # Decu6000 - project notes (for contributors and for resuming work)
 
-Last updated: 2026-11-11, version 0.9.1. Repo: https://github.com/LexLongcoding/Decu6000
+Last updated: 2026-11-28, version 0.10.0. Repo: https://github.com/LexLongcoding/Decu6000
 License: AGPL-3.0-or-later, copyright LexLongcoding (JUCE is used under its AGPLv3 option).
 
 ## What it is
@@ -13,7 +13,7 @@ Designed around a 4x4 pad controller (Akai MPD18) but works with keyboards and D
   voice strips on top; 5 bio-neural strips + engine + master below). The owner asked for **no
   "909" references anywhere**; the mockup's "SHARON APPLE VOICES" heading was relabelled
   "BIO-NEURAL VOICES // SYNTHETIC SOURCES" (third-party character name).
-- **Two views**: RACK VIEW (the mockup) and PAD VIEW (4x4 grid; click a pad to edit its voice -
+- **Three views**: RACK VIEW (the mockup), PAD VIEW and SEQ VIEW (step sequencer, added in 0.10.0). RACK and PAD: (4x4 grid; click a pad to edit its voice -
   chosen because 17 knob groups no longer fit beside the grid).
 - **Every voice has its own controls** (hats and toms were once shared; split to match the mockup).
 - **Pad mapping = NoteMap** (any note -> any pad, several notes per pad), with presets: pads 36-51
@@ -45,12 +45,49 @@ Designed around a 4x4 pad controller (Akai MPD18) but works with keyboards and D
 | `Source/NoteMap.h`, `PadMap.h` | Note->pad map with presets; pad indices/names |
 | `Source/PatchManager.*`, `FactoryPatches.h` | Patch files, factory patches, session restore |
 | `Source/DspUtils.h` | Noise, SVF, crusher, drive, soft limit |
+| `Source/Sequencer.h` | Step sequencer engine (JUCE-free), ported from Dzira: 16 slots x 16 tracks x 64 steps, swing, probability, roll, shift, live roll, song mode, trigger keys |
+| `Source/UI/SeqView.*` | SEQ VIEW: the sequencer grid (port of Dzira's GridView, Decu colours) |
 | `Source/PluginEditor.*` | Header (tabs, patch LCD, layout menu, MIDI LEARN), scaling canvas, dialogs |
 | `Source/UI/Theme.*` | Colours, embedded fonts, knob drawing (from the mockup) |
 | `Source/UI/Widgets.*` | Knob, pads, voice strip, engine panel, master panel, meters |
 | `Source/UI/Views.*` | RackView, PadView, LearnOverlay |
 | `docs/manual/make_manual.py` | Builds `docs/Decu6000-User-Manual.pdf` (reads Parameters.h) |
 | `.github/workflows/build.yml` | Windows + Linux builds; tags `v*` publish a release |
+
+## Sequencer (0.10.0)
+- Owner asked for Dzira's sequencer "as close as possible", in Decu6000's colours, with velocity, swing,
+  accent, roll, probability and song mode. `Source/Sequencer.h` is Dzira's `src/sequencer/Sequencer.h`
+  with 16 tracks (one per pad, PadMap order) instead of 7, and **without parameter locks** (Decu has no
+  modulation-target table). Everything else is the same code: firmware-style timing (24 pulses/step,
+  shuffle = odd 16ths delayed by shuffle/127 x 16/24 step), steps placed by absolute 16th since the song
+  start (track step = n mod length), host loop wrap inside the block, late trigger key grace window.
+- Sequencer hits go through the Bio-Neural Engine like MIDI hits (PROB / MICRO-T apply).
+- Parameters `seq_source` (Internal / MIDI / Both, default Both), `seq_tempo`, `seq_sync`,
+  `seq_mute_<pad>`, `seq_solo_<pad>` are created in `createLayout()` but are **not** in `Params::specs`,
+  so patches, the manual's parameter tables and knob CC learn don't touch them.
+- Trigger keys: `slotKeys` (default 84-99), unique; assigning one clears that note from the NoteMap
+  (`NoteMap::clearNote`), pad learn / `assignPadNote` clears a key with that note. At runtime a trigger
+  key wins over a pad mapping. `noteHolds` makes each note-off undo exactly its note-on.
+- Own clock: with the DAW stopped, PLAY (or a held trigger key) runs from step 1 at `seq_tempo` (or the
+  host's tempo if SYNC is on and the host reports one). DAW start/stop turns PLAY off and releases keys.
+- State: child `Sequencer` (same hex format as Dzira: `<pad>` = velocity+probability pairs,
+  `<pad>_timing` = roll/shift, `lengths`, `swing`, `swingTracks`, `song`, `songMode`, `rollRate`,
+  `selected`), properties `slotKeys`, `uiBar`. Pattern set files `.decupat` in
+  `<user app data>/Decu6000/Patterns`. Older projects load with empty patterns.
+- Pattern files (owner request, "especially for the standalone"): SAVE / LOAD + set name display in SEQ VIEW.
+  `.decupat` = the `Sequencer` tree; a single pattern has `kind="pattern"` and one `Pattern` child
+  (`saveSinglePattern`, loads into any slot via `patternFromTree`, decoded off to the side). Named saves in
+  `getPatternFolder()` (like patches). "Modified" = `patternContent()` (tree without `selected`) differs
+  from the snapshot taken at load / save; project state keeps `patternSetName` + `patternSetModified`.
+  Loading a set asks first if there are unsaved changes.
+- Standalone autosave: JUCE's Standalone only saves state in `closeButtonPressed()`. The editor timer calls
+  `StandalonePluginHolder::getInstance()->savePluginState()` every 2 s when `getStateInformation()`
+  changed (`#if JucePlugin_Build_Standalone` + `isStandaloneApp()`; the holder is null in the VST3).
+- Tests: `Tests/sequencer_test.cpp` (24 timing tests, Dzira's 23 + a 16-track test). A plugin-level
+  harness (own clock, DAW transport, mute/solo, trigger keys, SOURCE, key uniqueness, state round trip,
+  pattern files, set names / modified / single patterns / new set, old sessions, simulated mouse clicks on
+  the grid; 47 checks) was run on Linux during
+  development (not in the repo, like the 0.9 dev-tests).
 
 ## Testing
 - `Tests/voice_render_test.cpp` - DSP only, no JUCE: renders every voice + extremes to WAV.

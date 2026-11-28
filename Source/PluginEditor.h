@@ -6,6 +6,7 @@
 #include "PluginProcessor.h"
 #include "UI/Theme.h"
 #include "UI/Views.h"
+#include "UI/SeqView.h"
 
 // LCD in the header: shows the current patch ("PATCH 03 // RUST BELT *"),
 // temporarily replaced by messages (knob values, MIDI learn). Click for the patch menu.
@@ -76,7 +77,7 @@ private:
     UiContext ctx;
 
     Canvas canvas;
-    juce::TextButton rackViewButton { "RACK VIEW" }, padViewButton { "PAD VIEW" };
+    juce::TextButton rackViewButton { "RACK VIEW" }, padViewButton { "PAD VIEW" }, seqViewButton { "SEQ VIEW" };
     juce::ComboBox layoutBox;
     juce::TextButton learnButton { "MIDI LEARN" };
     LcdDisplay lcd;
@@ -84,11 +85,13 @@ private:
 
     RackView machineView;
     PadView padView;
+    SeqView seqView;
     LearnOverlay overlay;
     juce::TooltipWindow tooltips { this, 700 };   // full parameter names on hover
 
     std::array<int, PadMap::numPads> seenHits {};
     int seenLearnCount = 0, seenCcLearnCount = 0, tickCount = 0;
+    juce::MemoryBlock lastAutosave;   // Standalone autosave
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Decu6000AudioProcessorEditor)
 };
