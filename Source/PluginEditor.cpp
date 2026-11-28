@@ -5,6 +5,7 @@
 
 // Standalone only: autosave (see timerCallback). The holder exists only in the Standalone app.
 #if JucePlugin_Build_Standalone
+ #include <juce_audio_utils/juce_audio_utils.h>   // AudioDeviceManager etc., needed by the holder's header
  #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #endif
 
