@@ -89,6 +89,7 @@ public:
     decu::Sequencer sequencer;
 
     // Sequencer parameters: automatable, saved with the project, NOT part of patches (patches are sounds).
+    static constexpr const char* seqOnId     = "seq_on";       // SEQ ON: the selected pattern / song plays
     static constexpr const char* seqSourceId = "seq_source";   // 0 Internal, 1 MIDI, 2 Both
     static constexpr const char* seqTempoId  = "seq_tempo";    // own clock tempo, 40-300 BPM
     static constexpr const char* seqSyncId   = "seq_sync";     // own clock follows the DAW's tempo if it reports one
@@ -112,7 +113,13 @@ public:
         noteMap.learn (note, pad);
     }
 
-    std::atomic<bool> playRequested { false };    // PLAY: run on the own clock while the DAW is stopped
+    // SEQ ON (seq_on) decides whether the selected pattern (or the song) plays: with the DAW playing it
+    // follows the DAW; with the DAW stopped it runs on the own clock, but only after SEQ ON is switched on
+    // from the editor (setSeqOn), so loading a project or DAW automation never starts it on its own.
+    // Trigger keys play their pattern whatever SEQ ON says.
+    bool isSeqOn() const                          { return seqOn->load() > 0.5f; }
+    void setSeqOn (bool on);                      // editor button
+    std::atomic<bool> ownClockArmed { false };    // own clock may run (DAW stopped); cleared by DAW start / stop
     std::atomic<bool> uiFreeRunning { false };    // true while that clock runs
     std::atomic<double> uiTempo { 120.0 };        // tempo in use
     std::atomic<bool> uiHostTempoKnown { false };
@@ -213,6 +220,7 @@ private:
     std::atomic<int> learnSlot { -1 };
     std::array<std::atomic<int>, decu::kPatternSlots> slotKeys;
     std::array<int8_t, 128> noteHolds {};   // audio thread: slot each held note started (-1 none)
+    std::atomic<float>* seqOn = nullptr;
     std::atomic<float>* seqSource = nullptr;
     std::atomic<float>* seqTempo = nullptr;
     std::atomic<float>* seqSync = nullptr;

@@ -139,9 +139,10 @@ namespace decu
             double ppq = 0.0;            // quarter notes at the block's first sample
             double ppqPerSample = 0.0;
             bool looping = false;
-            bool freeRunning = false;    // Decu6000's own clock (DAW stopped): the selected slot plays
-                                         // only if playSelected, whatever the SOURCE
-            bool playSelected = false;
+            bool freeRunning = false;    // Decu6000's own clock (DAW stopped)
+            bool playSelected = false;   // the selected slot (or the song) plays: SEQ ON. With the DAW
+                                         // playing it also needs SOURCE Internal / Both; on the own clock
+                                         // any SOURCE. Held trigger keys play either way.
             double loopStart = 0.0, loopEnd = 0.0;
         };
 
@@ -244,7 +245,7 @@ namespace decu
         {
             source = src;
             freeRun = tr.freeRunning;
-            freeRunSelected = tr.playSelected;
+            selectedOn = tr.playSelected;
             mutes = muteMask;
             transport = tr;
             blockSamples = numSamples;
@@ -376,7 +377,7 @@ namespace decu
         {
             if (numHeld > 0)
                 return held[(size_t) (numHeld - 1)];
-            if (freeRun ? freeRunSelected : source != SourceMidi)
+            if (selectedOn && (freeRun || source != SourceMidi))
                 return songMode.load (std::memory_order_relaxed) ? songSlot : selectedSlot.load (std::memory_order_relaxed);
             return -1;
         }
@@ -481,7 +482,7 @@ namespace decu
         {
             if (numHeld > 0)
                 return held[(size_t) (numHeld - 1)];
-            if (freeRun ? freeRunSelected : source != SourceMidi)
+            if (selectedOn && (freeRun || source != SourceMidi))
                 return songMode.load (std::memory_order_relaxed) ? kSongSlot : selectedSlot.load (std::memory_order_relaxed);
             return -1;
         }
@@ -686,7 +687,7 @@ namespace decu
         }
 
         Source source = SourceBoth;
-        bool freeRun = false, freeRunSelected = false;
+        bool freeRun = false, selectedOn = false;
         uint32_t mutes = 0;
         Transport transport;
         int blockSamples = 0;

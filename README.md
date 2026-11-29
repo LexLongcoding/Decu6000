@@ -151,8 +151,10 @@ Ported from the sequencer in [Dzira](https://github.com/LexLongcoding/Dzira), dr
   **live roll** (hold R) at the ROLL rate.
 - Per pattern: **swing** 50-83%.
 - **Song mode**: up to 64 entries (pattern / LOOP / END); the song position follows the DAW's.
-- Locks to the DAW's tempo, transport, loop and song position. With the DAW stopped, **PLAY** runs it
-  on Decu6000's own clock (TEMPO, or the DAW's tempo with SYNC on) - handy in the Standalone.
+- **SEQ ON / OFF** (off by default, automatable): when on, the selected pattern (or the song) locks to
+  the DAW's tempo, transport, loop and song position. Switched on with the DAW stopped, it runs on
+  Decu6000's own clock (TEMPO, or the DAW's tempo with SYNC on) - handy in the Standalone. When off,
+  patterns play only while their trigger key is held.
 - **Trigger keys**: each slot has a MIDI note (default 84-99) - hold it to play that pattern in time.
   **SOURCE** picks what plays the pads: Internal (sequencer), MIDI (notes) or Both.
 - **REC** writes pads you play into the playing pattern; copy / paste patterns and lines (between

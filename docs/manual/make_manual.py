@@ -333,8 +333,9 @@ story += [shot("learn_mode.png", caption="MIDI LEARN mode: every mapping shown a
 # 6 sequencer
 story += [P("6  The sequencer (SEQ VIEW)", "h1"),
           P("SEQ VIEW is a step sequencer with one line per pad. It is a port of the sequencer from Dzira, "
-            "redrawn in Decu6000's colours. It follows your DAW: press play in the DAW and the selected pattern plays in "
-            "time, loops with the DAW's loop, and starts from wherever the song position is."),
+            "redrawn in Decu6000's colours. It follows your DAW: with <b>SEQ ON</b>, press play in the DAW and the selected "
+            "pattern plays in time, loops with the DAW's loop, and starts from wherever the song position is. With SEQ OFF "
+            "(the default), patterns play only while their trigger key is held - for example from a MIDI clip."),
           shot("seq_view.png", caption="SEQ VIEW: pattern slots on top, one line per pad, the song strip at the bottom.")]
 story += [P("Programming steps", "h2")]
 story += bullets([
@@ -361,12 +362,15 @@ story += [P("Header", "h2")]
 story += bullets([
     "<b>SRC</b> - what plays the pads: <i>Internal</i> (the sequencer; MIDI notes only start patterns by trigger key), "
     "<i>MIDI</i> (notes only; a pattern plays only while its trigger key is held) or <i>Both</i> (default).",
-    "<b>TEMPO</b> - the tempo for <b>PLAY</b> while the DAW is stopped. Drag or wheel to change it; click for presets and "
+    "<b>TEMPO</b> - the tempo for the own clock (SEQ ON with the DAW stopped). Drag or wheel to change it; click for presets and "
     "<i>Sync to the DAW's tempo</i>. While the DAW plays, its tempo is always used (the readout says DAW).",
     "<b>ROLL</b> - the live roll rate for the R buttons: one hit, 1/1 ... 1/64.",
     "<b>SWING</b> - delays every second 16th, from 50% (straight) to 83%.",
-    "<b>PLAY</b> - runs the pattern on Decu6000's own clock without starting the DAW (great in the Standalone). Starting "
-    "or stopping the DAW takes over.",
+    "<b>SEQ ON / OFF</b> - switches the sequencer on. <b>Off</b> (the default): patterns only play while you hold their "
+    "trigger key, so the DAW playing on its own makes no sound from the sequencer. <b>On</b>: the selected pattern (or the "
+    "song) plays whenever the DAW plays. Switch it on with the DAW stopped and it plays on Decu6000's own clock (great in the "
+    "Standalone); starting or stopping the DAW stops the own clock, but SEQ stays on. You can automate it in the DAW "
+    "(<i>Seq On</i>) to turn the sequencer on and off by bar.",
     "<b>REC</b> - pads you play while the sequencer runs are written into the playing pattern at the nearest step.",
     "<b>CLEAR</b> - click twice to clear the pattern shown.",
 ])
@@ -402,7 +406,7 @@ story += [P("Song mode", "h2"),
 story += bullets([
     "Click the first empty box to add the pattern you're looking at.",
     "Click an entry to change it, insert a copy, delete it, or turn it into LOOP / END.",
-    "Switch <b>SONG MODE</b> on, then play the DAW (or press PLAY). The song position follows the DAW's position, so you "
+    "Switch <b>SONG MODE</b> and <b>SEQ ON</b> on, then play the DAW (or switch SEQ on with the DAW stopped). The song position follows the DAW's position, so you "
     "can loop or jump around in the DAW and the song stays in step.",
 ])
 story += [note("Patterns, the song, trigger keys and mute / solo are saved with your <b>project</b>, not with patches: "

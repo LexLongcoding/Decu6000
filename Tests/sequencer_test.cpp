@@ -35,6 +35,7 @@ struct Host
     double loopStart = 0.0, loopEnd = 4.0;
     double jitter = 0.0;   // ppq error added to each reported position
     bool splitAtLoop = false;   // host splits blocks at the loop end (some do)
+    bool seqOn = true;          // SEQ ON: the selected slot follows the DAW
 
     // events: (absolute host sample, slot, down)
     struct Key { int64_t sample; int slot; bool down; };
@@ -58,6 +59,7 @@ struct Host
             }
             Sequencer::Transport tr;
             tr.playing = true;
+            tr.playSelected = seqOn;
             tr.ppq = ppq + jitter * flip;
             flip = -flip;
             tr.ppqPerSample = pps;
@@ -198,7 +200,7 @@ int main()
     {   // 12: transport stop releases held keys
         Sequencer seq;
         seq.patterns[1].velocity[0][0] = 100;
-        Sequencer::Transport tr; tr.playing = true; tr.ppqPerSample = 120.0 / 60.0 / 48000.0;
+        Sequencer::Transport tr; tr.playing = true; tr.playSelected = true; tr.ppqPerSample = 120.0 / 60.0 / 48000.0;
         seq.beginBlock (tr, 512, Sequencer::SourceMidi, 0);
         auto none = [] (int, int, uint8_t) {};
         seq.keyDown (1, 0, 48000.0, none);
@@ -219,7 +221,7 @@ int main()
 
     {   // 14: REC: a hit just before step 5 lands on step 5, and isn't heard twice
         Sequencer seq;
-        Sequencer::Transport tr; tr.playing = true; tr.ppqPerSample = 120.0 / 60.0 / 48000.0;
+        Sequencer::Transport tr; tr.playing = true; tr.playSelected = true; tr.ppqPerSample = 120.0 / 60.0 / 48000.0;
         std::vector<Hit> hits;
         auto fire = [&] (int s, int t, uint8_t v) { hits.push_back ({ s, t, v }); };
         int64_t total = 0;
@@ -401,6 +403,23 @@ int main()
         auto muted = Host().run (seq, (int64_t) (sps * 16), Sequencer::SourceInternal, 1u << 15);
         ok = ok && (int) muted.size() == kSeqTracks - 1 && samplesOf (muted, 15).empty();
         check (ok, "16 tracks: every pad's track plays its step; muting pad 16 silences only it");
+    }
+
+    {   // 25: SEQ OFF - the DAW plays but the selected pattern stays silent in every SOURCE; a held key still plays
+        Sequencer seq;
+        seq.patterns[0].velocity[0][0] = 100;
+        seq.patterns[2].velocity[1][0] = 100;
+        bool silent = true;
+        for (auto src : { Sequencer::SourceInternal, Sequencer::SourceMidi, Sequencer::SourceBoth })
+        {
+            Host h; h.seqOn = false;
+            silent = silent && h.run (seq, (int64_t) (sps * 32), src).empty();
+        }
+        Host k; k.seqOn = false;
+        k.keys.push_back ({ (int64_t) (sps * 16), 2, true });
+        auto hits = k.run (seq, (int64_t) (sps * 32), Sequencer::SourceBoth);
+        check (silent && hits.size() == 1 && hits[0].track == 1 && std::llabs (hits[0].sample - (int64_t) (sps * 16)) <= 1,
+               "SEQ OFF: DAW playing plays nothing until a trigger key is held");
     }
 
     std::printf ("\n%s (%d failed)\n", failures == 0 ? "ALL PASS" : "SOME FAILED", failures);

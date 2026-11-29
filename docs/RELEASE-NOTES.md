@@ -1,6 +1,14 @@
 **Decu6000** - an anime-inspired, mid-90s cyber-industrial / glitch / trip-hop drum synthesizer.
 16 fully synthesized voices, a gated reverb, and the Bio-Neural Engine. Free and open source (AGPL-3.0-or-later).
 
+## New in 0.10.1
+- **SEQ ON / OFF** replaces the PLAY button. The sequencer is **off by default**, so pressing play in
+  the DAW no longer plays the selected pattern on bars where you haven't asked for it. Patterns play when
+  SEQ is on, or while their trigger key is held. SEQ ON can be automated in the DAW ("Seq On").
+- With the DAW stopped, switching SEQ on runs Decu6000's own clock as PLAY did; starting or stopping the
+  DAW stops the own clock but leaves SEQ on.
+- Projects saved with 0.10.0 open with SEQ off: switch it on (or use trigger keys) to hear their patterns.
+
 ## New in 0.10.0
 - **Step sequencer (SEQ VIEW)**, ported from Dzira's sequencer and drawn in Decu6000's colours:
   16 pattern slots x 16 lines (one per pad) x 64 steps, with **velocity**, **accent**, **probability**,

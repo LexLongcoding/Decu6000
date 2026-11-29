@@ -817,7 +817,7 @@ void SeqView::mouseDown (const juce::MouseEvent& e)
         case Region::Tempo:    if (popup) showTempoMenu(); break;
         case Region::RollRate: if (popup) showRollMenu(); break;
         case Region::Swing: break;
-        case Region::Play: ctx.proc.playRequested = ! ctx.proc.playRequested.load(); break;
+        case Region::Play: ctx.proc.setSeqOn (! ctx.proc.isSeqOn()); break;
         case Region::Rec:  ctx.proc.recEnabled = ! ctx.proc.recEnabled.load(); break;
         case Region::Clear:
             if (clearArmed > 0) { pattern().clear(); changed(); clearArmed = 0; }
@@ -977,7 +977,9 @@ void SeqView::mouseMove (const juce::MouseEvent& e)
         case Region::Solo:     setTooltip ("Solo in the sequencer (only soloed lines play)"); break;
         case Region::SwingOn:  setTooltip ("Swing: lit = this line follows the pattern's SWING, off = it plays straight. Saved with the pattern."); break;
         case Region::Roll:     setTooltip ("Live roll: hold to repeat this pad at the ROLL rate, on the grid (plays even when muted)"); break;
-        case Region::Play:     setTooltip ("Play the pattern without starting the DAW"); break;
+        case Region::Play:     setTooltip ("SEQ ON / OFF. On: the selected pattern (or the song) plays when the DAW plays; switched on with the DAW stopped, "
+                                           "it plays on Decu6000's own clock. Off: patterns play only while their trigger key is held. "
+                                           "Automatable in the DAW (\"Seq On\")."); break;
         case Region::Rec:      setTooltip ("REC: pads you play while the sequencer runs are written into the playing pattern"); break;
         case Region::Clear:    setTooltip ("Clear this pattern (click twice)"); break;
         case Region::Song:     setTooltip ("Song: click past the end to add the pattern shown; click an entry to change, insert or delete it"); break;
@@ -1099,14 +1101,16 @@ void SeqView::paint (juce::Graphics& g)
     const bool running = playing >= 0 || ctx.proc.uiFreeRunning.load();
     {
         const auto r = headerRect (HPlay);
-        const bool req = ctx.proc.playRequested.load();
-        g.setColour (running ? orange : (req ? orange.withAlpha (0.4f) : (hover.region == Region::Play ? panel.brighter (0.15f) : panelLo)));
+        // off: grey; on and waiting for the DAW: orange outline; on and playing: solid orange
+        const bool on = ctx.proc.isSeqOn();
+        const bool lit = on && running && seq.uiHeldSlot.load() < 0;
+        g.setColour (lit ? orange : (hover.region == Region::Play ? panel.brighter (0.15f) : panelLo));
         g.fillRoundedRectangle (r, 4.0f);
-        g.setColour (running ? orange.brighter (0.3f) : dim.withAlpha (0.35f));
-        g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
-        g.setColour (running ? ink : text);
+        g.setColour (on ? orange.brighter (lit ? 0.3f : 0.0f) : dim.withAlpha (0.35f));
+        g.drawRoundedRectangle (r.reduced (on ? 1.0f : 0.5f), 4.0f, on ? 2.0f : 1.0f);
+        g.setColour (lit ? ink : (on ? orange : text));
         g.setFont (display (11.0f, true));
-        g.drawText (req ? "STOP" : "PLAY", r, juce::Justification::centred);
+        g.drawText (on ? "SEQ ON" : "SEQ OFF", r, juce::Justification::centred);
     }
     pill (g, headerRect (HRec), ctx.proc.recEnabled.load(), "REC", hover.region == Region::Rec, pink);
     pill (g, headerRect (HClear), clearArmed > 0, clearArmed > 0 ? "SURE?" : "CLEAR", hover.region == Region::Clear, pink);

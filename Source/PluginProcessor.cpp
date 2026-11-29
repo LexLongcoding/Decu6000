@@ -78,6 +78,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Decu6000AudioProcessor::crea
     }
 
     // Sequencer (not in Params::specs, so patches and knob CC learn leave them alone)
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { seqOnId, 1 }, "Seq On", false));
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { seqSourceId, 1 }, "Seq Source",
                                                               juce::StringArray { "Internal", "MIDI", "Both" }, 2));
     layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { seqTempoId, 1 }, "Seq Tempo",
@@ -125,6 +126,7 @@ Decu6000AudioProcessor::Decu6000AudioProcessor()
     for (auto& c : ccToParam)
         c.store (-1);
 
+    seqOn     = apvts.getRawParameterValue (seqOnId);
     seqSource = apvts.getRawParameterValue (seqSourceId);
     seqTempo  = apvts.getRawParameterValue (seqTempoId);
     seqSync   = apvts.getRawParameterValue (seqSyncId);
@@ -523,6 +525,18 @@ void Decu6000AudioProcessor::resetSlotKeys()
         assignSlotKey (s, firstSlotKey + s);
 }
 
+void Decu6000AudioProcessor::setSeqOn (bool on)
+{
+    // the parameter first: the audio thread clears the arm whenever it sees SEQ ON off
+    if (auto* p = apvts.getParameter (seqOnId))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (on ? 1.0f : 0.0f);
+        p->endChangeGesture();
+    }
+    ownClockArmed = on;   // switched on with the DAW stopped: start the own clock
+}
+
 void Decu6000AudioProcessor::markStateChanged()
 {
     updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
@@ -605,7 +619,7 @@ void Decu6000AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     uiTempo = tempo;
     uiHostTempoKnown = hostTempoKnown;
 
-    // DAW start or stop takes over from the PLAY button; stopping also ends pattern play
+    // DAW start or stop takes over from the own clock (SEQ ON stays as it is); stopping also ends pattern play
     const bool hostPlaying = transport.playing;
     if (hostPlaying != wasTransportPlaying)
     {
@@ -614,15 +628,20 @@ void Decu6000AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             sequencer.allKeysUp();
             noteHolds.fill (-1);
         }
-        playRequested = false;
+        ownClockArmed = false;
     }
     wasTransportPlaying = hostPlaying;
 
-    // DAW stopped: run on the own clock while PLAY is on or a trigger key is held, from step 1 each time
+    // SEQ ON: the selected pattern follows the DAW while it plays. With the DAW stopped it runs on the own
+    // clock only once SEQ ON was switched on from the editor; a held trigger key runs it too. From step 1.
+    const bool on = seqOn->load() > 0.5f;
+    if (! on)
+        ownClockArmed = false;
+    transport.playSelected = on;
     bool freeRun = false;
     if (! hostPlaying)
     {
-        const bool play = playRequested.load();
+        const bool play = on && ownClockArmed.load();
         if (play || sequencer.hasHeldKeys())
         {
             if (! freeRunning)
@@ -674,7 +693,7 @@ void Decu6000AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     }
     sequencer.run (seqPos, numSamples, fire);
     if (sequencer.songFinished.exchange (false) && freeRun)
-        playRequested = false;   // a song's END stops the own clock
+        ownClockArmed = false;   // a song's END stops the own clock (SEQ ON stays on for the DAW)
 
     for (int i = 0; i < numPending;)
     {

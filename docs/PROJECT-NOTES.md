@@ -1,6 +1,6 @@
 # Decu6000 - project notes (for contributors and for resuming work)
 
-Last updated: 2026-11-28, version 0.10.0. Repo: https://github.com/LexLongcoding/Decu6000
+Last updated: 2026-11-28, version 0.10.1. Repo: https://github.com/LexLongcoding/Decu6000
 License: AGPL-3.0-or-later, copyright LexLongcoding (JUCE is used under its AGPLv3 option).
 
 ## What it is
@@ -68,8 +68,15 @@ Designed around a 4x4 pad controller (Akai MPD18) but works with keyboards and D
 - Trigger keys: `slotKeys` (default 84-99), unique; assigning one clears that note from the NoteMap
   (`NoteMap::clearNote`), pad learn / `assignPadNote` clears a key with that note. At runtime a trigger
   key wins over a pad mapping. `noteHolds` makes each note-off undo exactly its note-on.
-- Own clock: with the DAW stopped, PLAY (or a held trigger key) runs from step 1 at `seq_tempo` (or the
-  host's tempo if SYNC is on and the host reports one). DAW start/stop turns PLAY off and releases keys.
+- SEQ ON (0.10.1, owner bug: "playing the pattern when I hit play on Cubase, on a bar with no MIDI data;
+  should only play if the sequencer is on or a MIDI note triggers the pattern"). Dzira's behaviour was:
+  the selected slot always follows the DAW unless SOURCE = MIDI. Now `seq_on` (bool param, default off,
+  automatable) gates the selected slot / song in every SOURCE (`Transport::playSelected`); held trigger
+  keys play regardless. Own clock: with the DAW stopped, runs only when `ownClockArmed`, which only the
+  editor sets (`setSeqOn(true)`), so loading a project or automation never starts it; DAW start/stop,
+  SEQ off and a song END clear it. The old PLAY button / `playRequested` are gone.
+- Own clock runs from step 1 at `seq_tempo` (or the host's tempo if SYNC is on and the host reports one).
+  DAW stop releases held keys.
 - State: child `Sequencer` (same hex format as Dzira: `<pad>` = velocity+probability pairs,
   `<pad>_timing` = roll/shift, `lengths`, `swing`, `swingTracks`, `song`, `songMode`, `rollRate`,
   `selected`), properties `slotKeys`, `uiBar`. Pattern set files `.decupat` in
