@@ -359,8 +359,11 @@ story += [table([["CONTROL", "WHAT IT DOES"],
                [1.1 * inch, 5.4 * inch])]
 story += [P("Header", "h2")]
 story += bullets([
-    "<b>SRC</b> - what plays the pads: <i>Internal</i> (the sequencer; MIDI notes only start patterns by trigger key), "
-    "<i>MIDI</i> (notes only; a pattern plays only while its trigger key is held) or <i>Both</i> (default).",
+    "<b>INT / MIDI / BOTH</b> - the SOURCE switch: what plays the pads when the DAW plays. <i>INT</i>: the selected "
+    "pattern follows the DAW; MIDI notes only start patterns by trigger key. <i>MIDI</i>: only your MIDI notes play - pads, "
+    "and a pattern while its trigger key is held - so bars with no MIDI stay silent. <i>BOTH</i> (default): the selected "
+    "pattern follows the DAW and MIDI notes play too. Tip: if you arrange patterns with trigger keys in MIDI clips, set "
+    "it to MIDI. PLAY (DAW stopped) plays the selected pattern in every setting.",
     "<b>TEMPO</b> - the tempo for <b>PLAY</b> while the DAW is stopped. Drag or wheel to change it; click for presets and "
     "<i>Sync to the DAW's tempo</i>. While the DAW plays, its tempo is always used (the readout says DAW).",
     "<b>ROLL</b> - the live roll rate for the R buttons: one hit, 1/1 ... 1/64.",

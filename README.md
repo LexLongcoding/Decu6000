@@ -154,7 +154,8 @@ Ported from the sequencer in [Dzira](https://github.com/LexLongcoding/Dzira), dr
 - Locks to the DAW's tempo, transport, loop and song position. With the DAW stopped, **PLAY** runs it
   on Decu6000's own clock (TEMPO, or the DAW's tempo with SYNC on) - handy in the Standalone.
 - **Trigger keys**: each slot has a MIDI note (default 84-99) - hold it to play that pattern in time.
-  **SOURCE** picks what plays the pads: Internal (sequencer), MIDI (notes) or Both.
+  The **INT / MIDI / BOTH** switch picks what plays the pads: the sequencer following the DAW, only MIDI
+  notes (pads + patterns by trigger key; bars with no MIDI stay silent), or both (default).
 - **REC** writes pads you play into the playing pattern; copy / paste patterns and lines (between
   instances too).
 - **Pattern save / load**: SAVE / LOAD next to the slots. Save the whole set (16 patterns + song) by

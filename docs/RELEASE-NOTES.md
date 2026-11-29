@@ -1,6 +1,12 @@
 **Decu6000** - an anime-inspired, mid-90s cyber-industrial / glitch / trip-hop drum synthesizer.
 16 fully synthesized voices, a gated reverb, and the Bio-Neural Engine. Free and open source (AGPL-3.0-or-later).
 
+## New in 0.10.1
+- The sequencer's SOURCE selector is now a clear **INT / MIDI / BOTH** switch in the SEQ VIEW header
+  (it was a small "SRC" display you had to click through). Set it to **MIDI** and Decu6000 plays only
+  what your MIDI notes ask for - pads, and patterns while their trigger key is held - so pressing play
+  in the DAW on a bar with no MIDI stays silent, just like Dzira. BOTH stays the default, like Dzira.
+
 ## New in 0.10.0
 - **Step sequencer (SEQ VIEW)**, ported from Dzira's sequencer and drawn in Decu6000's colours:
   16 pattern slots x 16 lines (one per pad) x 64 steps, with **velocity**, **accent**, **probability**,

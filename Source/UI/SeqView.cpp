@@ -82,7 +82,7 @@ juce::Rectangle<float> SeqView::slotRect (int slot) const
 
 juce::Rectangle<float> SeqView::headerRect (int item) const
 {
-    static constexpr float widths[numHeaderItems] = { 76.0f, 56.0f, 64.0f, 116.0f, 104.0f, 132.0f, 122.0f };
+    static constexpr float widths[numHeaderItems] = { 76.0f, 56.0f, 64.0f, 116.0f, 104.0f, 132.0f, 156.0f };
     float right = static_cast<float> (getWidth()) - kLeft;
     for (int i = 0; i < item; ++i)
         right -= widths[i] + 8.0f;
@@ -142,7 +142,12 @@ SeqView::Hit SeqView::hitAt (juce::Point<int> pi) const
     const Region header[numHeaderItems] = { Region::Clear, Region::Rec, Region::Play, Region::Swing,
                                             Region::RollRate, Region::Tempo, Region::Source };
     for (int i = 0; i < numHeaderItems; ++i)
-        if (headerRect (i).contains (p)) return { header[i] };
+        if (headerRect (i).contains (p))
+        {
+            if (i == HSource)   // INT / MIDI / BOTH
+                return { Region::Source, juce::jlimit (0, 2, static_cast<int> ((p.x - headerRect (i).getX()) / (headerRect (i).getWidth() / 3.0f))) };
+            return { header[i] };
+        }
 
     if (setLcdRect().contains (p))  return { Region::SetLcd };
     if (setSaveRect().contains (p)) return { Region::SetSave };
@@ -811,8 +816,7 @@ void SeqView::mouseDown (const juce::MouseEvent& e)
         case Region::Bar: ctx.proc.uiBar = drag.index; break;
         case Region::Source:
             if (popup) showSourceMenu();
-            else setParam (Decu6000AudioProcessor::seqSourceId,
-                           static_cast<float> ((juce::roundToInt (paramValue (Decu6000AudioProcessor::seqSourceId)) + 1) % 3));
+            else setParam (Decu6000AudioProcessor::seqSourceId, static_cast<float> (drag.index));
             break;
         case Region::Tempo:    if (popup) showTempoMenu(); break;
         case Region::RollRate: if (popup) showRollMenu(); break;
@@ -970,7 +974,11 @@ void SeqView::mouseMove (const juce::MouseEvent& e)
         case Region::Swing:    setTooltip ("Swing: drag up/down or use the mouse wheel."); break;
         case Region::Tempo:    setTooltip ("Tempo for PLAY while the DAW is stopped: drag up/down or wheel. Click for SYNC and presets. While the DAW plays, its tempo is used."); break;
         case Region::RollRate: setTooltip ("Live roll rate: drag up/down, wheel or click for a list. Hold R on a line to roll it."); break;
-        case Region::Source:   setTooltip ("What plays the pads: Internal (sequencer), MIDI (notes), or Both. Click to change, right-click for details."); break;
+        case Region::Source:
+            setTooltip (h.index == 0 ? "INTERNAL: the selected pattern follows the DAW; MIDI notes only start patterns by trigger key (pad notes are ignored)"
+                      : h.index == 1 ? "MIDI: the DAW plays only what your MIDI notes ask for - pads, and patterns while their trigger key is held"
+                                     : "BOTH: the selected pattern follows the DAW, and MIDI notes play pads and patterns too");
+            break;
         case Region::Name:     setTooltip ("Click: hear this pad. Right-click: copy / paste / clear this line, or edit it in PAD VIEW."); break;
         case Region::Note:     setTooltip ("MIDI note that plays this pad: click to learn it or pick one"); break;
         case Region::Mute:     setTooltip ("Mute in the sequencer"); break;
@@ -1072,7 +1080,8 @@ void SeqView::paint (juce::Graphics& g)
     if (ctx.proc.recEnabled.load()) sub << "  //  REC";
     g.setColour (playing >= 0 ? orange : dim);
     g.setFont (mono (12.0f));
-    g.drawText (sub, juce::Rectangle<float> (subX, kHeaderY, 300.0f, kHeaderH), juce::Justification::centredLeft);
+    g.drawFittedText (sub, juce::Rectangle<float> (subX, kHeaderY, juce::jmax (40.0f, barRect (0).getX() - subX - 10.0f), kHeaderH).toNearestInt(),
+                      juce::Justification::centredLeft, 1, 0.8f);
 
     // BAR 1-4
     for (int b = 0; b < 4; ++b)
@@ -1090,8 +1099,35 @@ void SeqView::paint (juce::Graphics& g)
         g.setFont (mono (13.0f));
         g.drawText (label, r, juce::Justification::centred);
     };
-    static const char* const sourceNames[] = { "INTERNAL", "MIDI", "BOTH" };
-    readout (HSource, Region::Source, juce::String ("SRC: ") + sourceNames[juce::jlimit (0, 2, juce::roundToInt (paramValue (Decu6000AudioProcessor::seqSourceId)))], cyan);
+    {
+        // SOURCE: a three-way switch, INT / MIDI / BOTH
+        const auto r = headerRect (HSource);
+        const int src = juce::jlimit (0, 2, juce::roundToInt (paramValue (Decu6000AudioProcessor::seqSourceId)));
+        g.setColour (lcdBg);
+        g.fillRoundedRectangle (r, 4.0f);
+        static const char* const sourceNames[] = { "INT", "MIDI", "BOTH" };
+        const float segW = r.getWidth() / 3.0f;
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto seg = juce::Rectangle<float> (r.getX() + segW * static_cast<float> (i), r.getY(), segW, r.getHeight()).reduced (2.0f);
+            const bool hot = hover.region == Region::Source && hover.index == i;
+            if (src == i)
+            {
+                g.setColour (cyan);
+                g.fillRoundedRectangle (seg, 3.0f);
+            }
+            else if (hot)
+            {
+                g.setColour (panel.brighter (0.15f));
+                g.fillRoundedRectangle (seg, 3.0f);
+            }
+            g.setColour (src == i ? ink : (hot ? cyan : dim));
+            g.setFont (display (11.0f, true));
+            g.drawText (sourceNames[i], seg, juce::Justification::centred);
+        }
+        g.setColour (cyan.withAlpha (hover.region == Region::Source ? 0.9f : 0.45f));
+        g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+    }
     readout (HTempo, Region::Tempo, juce::String (juce::roundToInt (ctx.proc.uiTempo.load())) + " BPM" + (usingHostTempo() ? "  DAW" : ""), cyan);
     readout (HRoll, Region::RollRate, "ROLL " + juce::String (seq.rollRate.load() == 0 ? "ONE" : decu::kLiveRollNames[seq.rollRate.load()]), cyan);
     readout (HSwing, Region::Swing, "SWING " + juce::String (swingPercent (pat.shuffle.load())) + "%", cyan);
