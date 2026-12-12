@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Decu6000 VERSION 0.10.1)
+project(Decu6000 VERSION 0.11.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,3 +86,18 @@ target_link_libraries(Decu6000
     PUBLIC  juce::juce_recommended_config_flags
             juce::juce_recommended_lto_flags
             juce::juce_recommended_warning_flags)
+
+# Editor paint benchmark (not built by default):
+#   cmake -B build -DDECU_BUILD_BENCH=ON && cmake --build build --target Decu6000PaintBench
+option(DECU_BUILD_BENCH "Build the editor paint benchmark (Tests/paint_bench.cpp)" OFF)
+if(DECU_BUILD_BENCH)
+    get_target_property(DECU_SOURCES Decu6000 SOURCES)
+    list(FILTER DECU_SOURCES INCLUDE REGEX "^Source/.*\\.cpp$")
+    juce_add_console_app(Decu6000PaintBench PRODUCT_NAME "Decu6000PaintBench")
+    target_sources(Decu6000PaintBench PRIVATE Tests/paint_bench.cpp ${DECU_SOURCES})
+    target_compile_definitions(Decu6000PaintBench PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="Decu6000" JucePlugin_Build_Standalone=0 JucePlugin_IsSynth=1
+        JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
+    target_link_libraries(Decu6000PaintBench PRIVATE juce::juce_audio_utils DecuFonts
+        juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()

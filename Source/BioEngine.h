@@ -215,6 +215,7 @@ public:
         glitch = historyGlitch[static_cast<size_t> (idx)].load (std::memory_order_relaxed);
         return history[static_cast<size_t> (idx)].load (std::memory_order_relaxed);
     }
+    int getHistoryWrite() const { return historyWrite.load (std::memory_order_acquire); }   // moves on each new point
     int getStutterCount() const { return stutterCount.load(); }
     bool isAwake() const        { return params.lucid > 0.0f && params.blend > 0.0f; }
 

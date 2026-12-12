@@ -492,7 +492,23 @@ story += [P("8  Master and gated reverb", "h1"),
               "predelay": "Gap before the reverb starts - pushes the reverb behind the dry hit."}, colors.HexColor("#8E1D57")),
           Spacer(1, 8),
           P("The two meters show the output level. The master soft limiter only acts above about -2 dBFS, so normal "
-            "playing is untouched.")]
+            "playing is untouched."),
+          P("Separate outputs (multi-out)", "h2"),
+          P("Besides the main stereo output, Decu6000 has <b>one stereo output per pad</b>, named after it (Kick, Snare, "
+            "Closed HH ... Digital Perc). They're off until you switch them on in your DAW; then that pad plays "
+            "<b>only</b> on its own output, so you can give it its own mixer channel, EQ and effects. The other pads stay on "
+            "the main output."),
+          table([["DAW", "HOW TO SWITCH AN OUTPUT ON"],
+                 ["Cubase", "Click the Activate Outputs arrow next to Decu6000 in the VST Instruments rack (or the instrument "
+                            "track's inspector) and tick the pads you want. Each gets its own channel in the MixConsole."],
+                 ["Ableton Live", "Add an audio track, set Audio From to Decu6000 and pick the pad's output below it."],
+                 ["Reaper", "Track routing (I/O): add the plug-in's extra outputs to new channels or tracks."],
+                 ["Bitwig, FL Studio", "In the plug-in's output / routing settings, enable the outputs and route each to a "
+                                       "mixer channel."]], [1.5 * inch, 5.0 * inch]),
+          Spacer(1, 6),
+          note("A pad on its own output is <b>dry</b>: its SEND doesn't reach the gated reverb and the Bio-Neural Engine "
+               "doesn't touch it, so add your own effects on its channel. MASTER LEVEL and the soft limiter still apply. "
+               "The meters show the main output only. With no extra outputs switched on, Decu6000 sounds exactly as before.")]
 
 # 8 engine
 story += [PageBreak(), P("9  The Bio-Neural Engine", "h1"),

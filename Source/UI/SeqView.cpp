@@ -1052,8 +1052,71 @@ void SeqView::tick()
         changed();
     if (blinkCounter % 10 == 0)
         setModified = ctx.proc.patternsModified();
-    if (isShowing())
+    if (! isShowing())
+        return;
+
+    const auto view = viewSignature();
+    if (view != lastViewSig || ++ticksSinceFull >= 30)
+    {
+        lastViewSig = view;
+        ticksSinceFull = 0;
+        for (int t = 0; t < decu::kSeqTracks; ++t)
+            lastRowSig[static_cast<size_t> (t)] = rowSignature (t);
         repaint();
+        return;
+    }
+    for (int t = 0; t < decu::kSeqTracks; ++t)
+        if (const auto row = rowSignature (t); row != lastRowSig[static_cast<size_t> (t)])
+        {
+            lastRowSig[static_cast<size_t> (t)] = row;
+            repaint (juce::Rectangle<float> (0.0f, rowY (t) - 1.0f, static_cast<float> (getWidth()), kRowH + 2.0f)
+                         .getSmallestIntegerContainer());
+        }
+}
+
+namespace
+{
+    // FNV-1a over the values, enough to notice a change
+    struct Hash
+    {
+        juce::uint64 h = 1469598103934665603ull;
+        Hash& add (juce::int64 v)
+        {
+            for (int i = 0; i < 8; ++i) { h ^= static_cast<juce::uint64> ((v >> (8 * i)) & 0xff); h *= 1099511628211ull; }
+            return *this;
+        }
+    };
+}
+
+juce::uint64 SeqView::rowSignature (int t) const
+{
+    const int playing = seq.uiPlayingSlot.load();
+    const bool learning = ctx.proc.getArmedPad() == t;
+    Hash h;
+    h.add (playing == viewedSlot() ? seq.uiStep[static_cast<size_t> (t)].load() : -1)
+     .add (juce::roundToInt (flashLevel[static_cast<size_t> (t)] * 50.0f))
+     .add (learning ? (blink ? 2 : 1) : 0)
+     .add (paramOn (Decu6000AudioProcessor::seqMuteId (t)) ? 1 : 0)
+     .add (paramOn (Decu6000AudioProcessor::seqSoloId (t)) ? 1 : 0)
+     .add (pattern().length[t].load());
+    return h.h;
+}
+
+juce::uint64 SeqView::viewSignature() const
+{
+    const int armedSlot = ctx.proc.getArmedSlot();
+    Hash h;
+    h.add (seq.uiPlayingSlot.load()).add (seq.uiHeldSlot.load()).add (seq.songMode.load() ? 1 : 0)
+     .add (ctx.proc.recEnabled.load() ? 1 : 0).add (seq.rollRate.load()).add (seq.rollHeld.load())
+     .add (seq.selectedSlot.load()).add (seq.uiSongPos.load()).add (viewedSlot()).add (bar())
+     .add (juce::roundToInt (ctx.proc.uiTempo.load())).add (usingHostTempo() ? 1 : 0)
+     .add (ctx.proc.uiFreeRunning.load() ? 1 : 0).add (ctx.proc.playRequested.load() ? 1 : 0)
+     .add (armedSlot).add (armedSlot >= 0 ? (blink ? 1 : 0) : 0)
+     .add (clearArmed > 0 ? 1 : 0).add (setModified ? 1 : 0).add (lastRecorded)
+     .add (ctx.proc.getPatternSetName().hashCode64());
+    for (int s = 0; s < decu::kPatternSlots; ++s)
+        h.add (ctx.proc.getSlotKey (s));
+    return h.h;
 }
 
 //==============================================================================

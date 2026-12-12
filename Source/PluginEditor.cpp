@@ -87,10 +87,17 @@ void LcdDisplay::paint (juce::Graphics& g)
 //==============================================================================
 void Decu6000AudioProcessorEditor::Canvas::paint (juce::Graphics& g)
 {
-    if (background.isNull())
+    // The background is kept at the screen's own pixel scale (the window's size x the display's scaling), so a
+    // repaint copies it 1:1. Drawn at the design size, every repaint resampled it through the canvas's scale,
+    // which made each small repaint (a meter, a flashing pad) cost as much again as its own drawing.
+    const float scale = juce::jlimit (0.25f, 8.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (background.isNull() || std::abs (scale - backgroundScale) > 0.001f)
     {
-        background = juce::Image (juce::Image::RGB, designWidth, designHeight, true);
+        backgroundScale = scale;
+        background = juce::Image (juce::Image::RGB, static_cast<int> (std::ceil (designWidth * scale)),
+                                  static_cast<int> (std::ceil (designHeight * scale)), true);
         juce::Graphics bgG (background);
+        bgG.addTransform (juce::AffineTransform::scale (scale));   // exactly the screen's: drawn back 1:1
         bgG.fillAll (bg);
         bgG.setColour (cyan.withAlpha (0.035f));   // scanlines
         for (int y = 0; y < designHeight; y += 3)
@@ -116,7 +123,7 @@ void Decu6000AudioProcessorEditor::Canvas::paint (juce::Graphics& g)
         bgG.setColour (pink);   bgG.fillRect (x0 + bw * 3 / 6, barY, bw * 2 / 6, 3);
         bgG.setColour (cyan);   bgG.fillRect (x0 + bw * 5 / 6, barY, bw - bw * 5 / 6, 3);
     }
-    g.drawImageAt (background, 0, 0);
+    g.drawImageTransformed (background, juce::AffineTransform::scale (1.0f / backgroundScale));
 }
 
 //==============================================================================
@@ -275,47 +282,52 @@ bool Decu6000AudioProcessorEditor::keyPressed (const juce::KeyPress& key)
 
 void Decu6000AudioProcessorEditor::timerCallback()
 {
-    auto* view = currentView();
-    updatePatchText();
-    lcd.tick();
-
-    for (int i = 0; i < PadMap::numPads; ++i)
+    // Nothing to draw while the window is hidden or minimised (the Standalone's autosave below still runs).
+    const bool showing = isShowing();
+    bool learnChanged = false;
+    if (showing)
     {
-        const int hits = decu.getHitCount (i);
-        if (hits != seenHits[static_cast<size_t> (i)])
+        auto* view = currentView();
+        updatePatchText();
+        lcd.tick();
+
+        for (int i = 0; i < PadMap::numPads; ++i)
         {
-            seenHits[static_cast<size_t> (i)] = hits;
-            view->flashPad (i);
+            const int hits = decu.getHitCount (i);
+            if (hits != seenHits[static_cast<size_t> (i)])
+            {
+                seenHits[static_cast<size_t> (i)] = hits;
+                view->flashPad (i);
+            }
+        }
+        view->tick();
+        view->refreshNotes();
+
+        if (const int n = decu.getLearnCount(); n != seenLearnCount)
+        {
+            seenLearnCount = n;
+            learnChanged = true;
+            const int note = decu.getLastLearnedNote();
+            const int pad = decu.noteMap.padForNote (note);
+            if (const int slot = decu.slotForNote (note); slot >= 0)
+                setLcd ("PATTERN " + juce::String (slot + 1) + " <- KEY " + noteName (note), learn);
+            else if (pad >= 0)
+                setLcd (padTitle (pad) + " <- NOTE " + noteName (note), learn);
+        }
+        if (const int n = decu.getCcLearnCount(); n != seenCcLearnCount)
+        {
+            seenCcLearnCount = n;
+            learnChanged = true;
+            const int cc = decu.getLastLearnedCc();
+            for (int i = 0; i < Params::numParams; ++i)
+                if (decu.ccForParam (i) == cc)
+                    setLcd (paramTitle (i) + " <- CC " + juce::String (cc), learn);
         }
     }
-    view->tick();
-    view->refreshNotes();
-
-    bool learnChanged = false;
-    if (const int n = decu.getLearnCount(); n != seenLearnCount)
-    {
-        seenLearnCount = n;
-        learnChanged = true;
-        const int note = decu.getLastLearnedNote();
-        const int pad = decu.noteMap.padForNote (note);
-        if (const int slot = decu.slotForNote (note); slot >= 0)
-            setLcd ("PATTERN " + juce::String (slot + 1) + " <- KEY " + noteName (note), learn);
-        else if (pad >= 0)
-            setLcd (padTitle (pad) + " <- NOTE " + noteName (note), learn);
-    }
-    if (const int n = decu.getCcLearnCount(); n != seenCcLearnCount)
-    {
-        seenCcLearnCount = n;
-        learnChanged = true;
-        const int cc = decu.getLastLearnedCc();
-        for (int i = 0; i < Params::numParams; ++i)
-            if (decu.ccForParam (i) == cc)
-                setLcd (paramTitle (i) + " <- CC " + juce::String (cc), learn);
-    }
-
     ++tickCount;
-    if (overlay.isVisible() && (learnChanged || tickCount % 3 == 0))
+    if (showing && overlay.isVisible() && (learnChanged || tickCount % 3 == 0))
         overlay.repaint();
+    adaptFrameRate();
 
    #if JucePlugin_Build_Standalone
     // The Standalone only saves its state when the window is closed normally, so a crash or a forced quit
@@ -333,6 +345,41 @@ void Decu6000AudioProcessorEditor::timerCallback()
             }
         }
    #endif
+}
+
+// The safety valve: paint() runs first and paintOverChildren() last in every frame the host draws, so between
+// them is what a frame costs its UI thread. If frames get slow (a big window on a slow machine, Direct2D
+// falling back to software, another plugin's window busy too), the editor lowers its own rate (30, 20 or
+// 12 frames a second) so the host keeps time to do its own work, and raises it again when they're quick.
+void Decu6000AudioProcessorEditor::paint (juce::Graphics&)
+{
+    frameStart = juce::Time::getMillisecondCounterHiRes();
+}
+
+void Decu6000AudioProcessorEditor::paintOverChildren (juce::Graphics&)
+{
+    if (frameStart > 0.0)
+    {
+        const double ms = juce::Time::getMillisecondCounterHiRes() - frameStart;
+        frameMs = frameMs <= 0.0 ? ms : frameMs * 0.8 + ms * 0.2;
+        paintedMs += ms;
+        ++paintedFrames;
+        static const bool report = juce::SystemStats::getEnvironmentVariable ("DECU_PAINT_REPORT", {}).isNotEmpty();
+        if (report)   // tests: each frame's paint time on stderr
+            std::fprintf (stderr, "decu frame %.2f ms\n", ms);
+        frameStart = 0.0;
+    }
+}
+
+void Decu6000AudioProcessorEditor::adaptFrameRate()
+{
+    const int hz = getTimerInterval() > 0 ? juce::roundToInt (1000.0 / getTimerInterval()) : 30;
+    int want = hz;
+    if (frameMs > 22.0)      want = 12;
+    else if (frameMs > 14.0) want = juce::jmin (hz, 20);
+    else if (frameMs < 8.0)  want = hz >= 20 ? 30 : 20;
+    if (want != hz)
+        startTimerHz (want);
 }
 
 void Decu6000AudioProcessorEditor::resized()

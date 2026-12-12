@@ -1,6 +1,20 @@
 **Decu6000** - an anime-inspired, mid-90s cyber-industrial / glitch / trip-hop drum synthesizer.
 16 fully synthesized voices, a gated reverb, and the Bio-Neural Engine. Free and open source (AGPL-3.0-or-later).
 
+## New in 0.11.0
+- **Multi-out, like Dzira:** besides the main stereo output there's now one stereo output per pad (Kick,
+  Snare, Closed HH ... Digital Perc), off until you switch it on in your DAW. A pad whose output is on plays
+  only there - dry, without the reverb send or the Bio-Neural Engine - so it can have its own mixer channel
+  and effects. MASTER LEVEL still applies. With no extra outputs on, the sound is exactly as before.
+  (Cubase: the Activate Outputs arrow next to Decu6000 in the VST Instruments rack.)
+- **Lighter on the DAW's screen updates** (the same fix Rave Folder 1.0.1 got for Cubase freezes with two
+  animated plug-ins open): SEQ VIEW no longer redraws itself 30 times a second; it redraws only what
+  changed (the playhead's rows, a flashing track) and the rest once a second. The Bio-Neural Engine's
+  curve redraws only when it moves, the background is kept at the screen's own resolution, nothing is
+  drawn while the window is hidden, and on a slow machine the editor lowers its own frame rate (30, 20 or
+  12 a second). In a test with the sequencer running, the host's CPU for the window went from 38% of a
+  core to 10% (SEQ VIEW) and from 5% to 1% (RACK VIEW). The sound is unchanged.
+
 ## New in 0.10.1
 - The sequencer's SOURCE selector is now a clear **INT / MIDI / BOTH** switch in the SEQ VIEW header
   (it was a small "SRC" display you had to click through). Set it to **MIDI** and Decu6000 plays only

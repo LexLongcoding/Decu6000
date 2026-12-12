@@ -124,6 +124,16 @@ private:
     bool setModified = false;   // cached ~3x a second (comparing patterns isn't free)
     std::array<int, decu::kPatternSlots> lastKeys {};
     std::array<float, decu::kSeqTracks> flashLevel {};
+
+    // What the drawing shows that changes on its own (the playhead, flashes, blinks, the DAW's tempo...), hashed:
+    // tick() repaints a track's row when only that row's changed, the view when anything else did, and the whole
+    // view once a second regardless. (Redrawing all of it 30 times a second, with another plugin animating next to
+    // it, was enough to starve Cubase's UI thread.)
+    juce::uint64 rowSignature (int track) const;
+    juce::uint64 viewSignature() const;
+    std::array<juce::uint64, decu::kSeqTracks> lastRowSig {};
+    juce::uint64 lastViewSig = 0;
+    int ticksSinceFull = 0;
     std::unique_ptr<juce::FileChooser> chooser;
 
     // layout (local coordinates, 1440 x 705)

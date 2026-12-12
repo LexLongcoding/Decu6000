@@ -40,12 +40,16 @@ public:
     ~Decu6000AudioProcessorEditor() override;
 
     void resized() override;
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     bool keyPressed (const juce::KeyPress&) override;
 
     // for tests / screenshots
     void showView (int view);
     void setLearnMode (bool on);
     void selectPad (int pad) { padView.selectPad (pad); }
+    double paintedMs = 0.0;     // total time spent painting (tests)
+    int paintedFrames = 0;
 
 private:
     // Everything is laid out on a fixed 1440x820 design canvas, scaled to the window.
@@ -55,6 +59,7 @@ private:
         void paint (juce::Graphics&) override;
     private:
         juce::Image background;
+        float backgroundScale = 0.0f;
     };
 
     void timerCallback() override;
@@ -92,6 +97,8 @@ private:
     std::array<int, PadMap::numPads> seenHits {};
     int seenLearnCount = 0, seenCcLearnCount = 0, tickCount = 0;
     juce::MemoryBlock lastAutosave;   // Standalone autosave
+    void adaptFrameRate();
+    double frameStart = 0.0, frameMs = 0.0;   // the last frames' paint time (ms, smoothed)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Decu6000AudioProcessorEditor)
 };

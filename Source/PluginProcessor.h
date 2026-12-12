@@ -34,6 +34,7 @@ public:
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    static BusesProperties makeBuses();
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -241,6 +242,8 @@ private:
     BurstVoice   burst;
 
     GatedReverb reverb;
+    void renderSplit (const std::array<float*, PadMap::numPads>& own, float* left, int start, int end,
+                      float crystalSend, float liquidSend, float breathSend, float digitalSend, float burstSend) noexcept;
     BioEngine engine;
 
     // hits for the current block, and hits the engine delayed past its end

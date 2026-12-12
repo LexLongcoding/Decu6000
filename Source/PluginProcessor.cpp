@@ -113,7 +113,7 @@ int Decu6000AudioProcessor::paramIndexForId (const juce::String& id)
 }
 
 Decu6000AudioProcessor::Decu6000AudioProcessor()
-    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+    : AudioProcessor (makeBuses()),
       apvts (*this, nullptr, "DECU6000", createLayout())
 {
     for (int i = 0; i < Params::numParams; ++i)
@@ -164,10 +164,28 @@ void Decu6000AudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     perc2.prepare (sampleRate);
 }
 
+// Multi-out (as in Dzira): the main stereo output, then one stereo output per pad, off until switched on in
+// the DAW. A pad whose output is on plays only there: dry (no reverb send, no Bio-Neural Engine), through MASTER.
+juce::AudioProcessor::BusesProperties Decu6000AudioProcessor::makeBuses()
+{
+    auto buses = BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+    for (const char* name : PadMap::names)
+        buses = buses.withOutput (name, juce::AudioChannelSet::stereo(), false);
+    return buses;
+}
+
 bool Decu6000AudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo()
-        && layouts.getMainInputChannelSet().isDisabled();
+    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo()
+        || ! layouts.getMainInputChannelSet().isDisabled())
+        return false;
+    for (int b = 1; b < layouts.outputBuses.size(); ++b)   // each pad's own output: off, stereo or mono
+    {
+        const auto& set = layouts.outputBuses.getReference (b);
+        if (! set.isDisabled() && set != juce::AudioChannelSet::stereo() && set != juce::AudioChannelSet::mono())
+            return false;
+    }
+    return true;
 }
 
 void Decu6000AudioProcessor::updateVoiceParams()
@@ -535,6 +553,32 @@ void Decu6000AudioProcessor::auditionPad (int pad)
 }
 
 //==============================================================================
+// render() with some pads on their own outputs: those pads go there (dry), the rest into the mix as usual.
+void Decu6000AudioProcessor::renderSplit (const std::array<float*, PadMap::numPads>& own, float* left, int start, int end,
+                                          float crystalSend, float liquidSend, float breathSend,
+                                          float digitalSend, float burstSend) noexcept
+{
+    using namespace PadMap;
+    auto out = [&own] (int pad, int i, float v) -> float   // the voice's share of the main mix
+    {
+        if (float* d = own[static_cast<size_t> (pad)]) { d[i] = v; return 0.0f; }
+        return v;
+    };
+    for (int i = start; i < end; ++i)
+    {
+        const float c = out (Crystal, i, crystal.process()), l = out (Liquid, i, liquid.process()),
+                    br = out (Breath, i, breath.process()), dg = out (DigitalPerc, i, digital.process()),
+                    bu = out (BioBurst, i, burst.process());
+        left[i] = out (Kick, i, kick.process()) + out (Snare, i, snare.process())
+                + out (ClosedHat, i, closedHat.process()) + out (OpenHat, i, openHat.process())
+                + out (Crash, i, crash.process()) + out (Ride, i, ride.process())
+                + out (LoTom, i, loTom.process()) + out (MidTom, i, midTom.process()) + out (HiTom, i, hiTom.process())
+                + out (Perc1, i, perc1.process()) + out (Perc2, i, perc2.process()) + c + l + br + dg + bu;
+        sendBuffer[static_cast<size_t> (i)] = c * crystalSend + l * liquidSend + br * breathSend
+                                            + dg * digitalSend + bu * burstSend;
+    }
+}
+
 void Decu6000AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -555,8 +599,27 @@ void Decu6000AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const float crystalSend = pv (ix.crystal.send), liquidSend = pv (ix.liquid.send), breathSend = pv (ix.breath.send),
                 digitalSend = pv (ix.digital.send), burstSend = pv (ix.burst.send);
 
+    // the pads' own outputs that the DAW has switched on (multi-out): channel 0 of each, or null
+    std::array<float*, PadMap::numPads> own {};
+    bool anyOwn = false;
+    for (int pad = 0; pad < PadMap::numPads; ++pad)
+        if (auto* bus = getBus (false, pad + 1); bus != nullptr && bus->isEnabled() && bus->getNumberOfChannels() > 0)
+        {
+            const int ch = getChannelIndexInProcessBlockBuffer (false, pad + 1, 0);
+            if (ch >= 2 && ch < buffer.getNumChannels())
+            {
+                own[static_cast<size_t> (pad)] = buffer.getWritePointer (ch);
+                anyOwn = true;
+            }
+        }
+
     auto render = [&] (int start, int end)
     {
+        if (anyOwn)
+        {
+            renderSplit (own, left, start, end, crystalSend, liquidSend, breathSend, digitalSend, burstSend);
+            return;
+        }
         for (int i = start; i < end; ++i)
         {
             const float c = crystal.process(), l = liquid.process(), br = breath.process(),
@@ -714,12 +777,25 @@ void Decu6000AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     engine.process (left, right, numSamples);
 
     const float master = pv (ix.masterLevel);
-    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
     {
         float* d = buffer.getWritePointer (ch);
         for (int i = 0; i < numSamples; ++i)
             d[i] = Dsp::softLimit (d[i] * master);
     }
+    // the pads' own outputs: mono so far, through MASTER and the limiter, then to both channels
+    for (int pad = 0; pad < PadMap::numPads; ++pad)
+        if (float* d = own[static_cast<size_t> (pad)])
+        {
+            for (int i = 0; i < numSamples; ++i)
+                d[i] = Dsp::softLimit (d[i] * master);
+            if (getBus (false, pad + 1)->getNumberOfChannels() > 1)
+            {
+                const int ch = getChannelIndexInProcessBlockBuffer (false, pad + 1, 1);
+                if (ch < buffer.getNumChannels())
+                    std::copy (d, d + numSamples, buffer.getWritePointer (ch));
+            }
+        }
 
     meters[0].store (buffer.getMagnitude (0, 0, numSamples), std::memory_order_relaxed);
     meters[1].store (buffer.getMagnitude (buffer.getNumChannels() > 1 ? 1 : 0, 0, numSamples), std::memory_order_relaxed);

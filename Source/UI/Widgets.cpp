@@ -398,9 +398,30 @@ void EnginePanel::resized()
 
 void EnginePanel::tick()
 {
-    repaint (lcdArea);
-    repaint (getLocalBounds().withHeight (32));   // AWAKE / ASLEEP / OFF status
-    seed.repaint();
+    // only what changed: a bypassed or sleeping engine adds no points, so nothing here repaints
+    const auto& engine = ctx.proc.getEngine();
+    const int status = (ctx.proc.apvts.getRawParameterValue ("engine_blend")->load() > 0.0f ? 2 : 0)
+                     + (engine.isAwake() ? 1 : 0);
+    const int write = engine.getHistoryWrite();
+    bool flat = true;   // asleep, the engine keeps adding zeros: a flat line scrolling looks the same
+    for (int i = 0; i < BioEngine::historySize && flat; ++i)
+    {
+        bool glitch = false;
+        flat = engine.getHistory (i, glitch) == 0.0f && ! glitch;
+    }
+    if (status != lastStatus)
+        repaint (getLocalBounds().withHeight (32));   // AWAKE / ASLEEP / BYPASSED
+    if (status != lastStatus || (write != lastWrite && ! (flat && lastFlat)))
+        repaint (lcdArea);
+    lastFlat = flat;
+    lastStatus = status;
+    lastWrite = write;
+    const int seedValue = juce::roundToInt (ctx.proc.apvts.getRawParameterValue ("engine_seed")->load());
+    if (seedValue != lastSeed)
+    {
+        lastSeed = seedValue;
+        seed.repaint();
+    }
 }
 
 void EnginePanel::collectLearnTargets (std::vector<LearnTarget>& out)

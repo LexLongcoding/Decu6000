@@ -171,6 +171,8 @@ private:
     std::unique_ptr<Knob> lucid;
     SeedDisplay seed;
     juce::Rectangle<int> lcdArea;
+    int lastWrite = -1, lastStatus = -1, lastSeed = -1;   // what tick() last drew
+    bool lastFlat = false;
 };
 
 class LevelMeter : public juce::Component

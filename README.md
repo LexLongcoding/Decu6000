@@ -49,6 +49,13 @@ Output: `build/Decu6000_artefacts/Release/VST3/Decu6000.vst3` and
 `build/Decu6000_artefacts/Release/Standalone/`. See `packaging/INSTALL-*.txt` for
 where to put them.
 
+## Outputs (multi-out)
+Besides the main stereo output, Decu6000 has one stereo output per pad (Kick, Snare, Closed HH ...
+Digital Perc), off until you switch it on in your DAW (Cubase: the *Activate Outputs* arrow next to
+Decu6000 in the VST Instruments rack). A pad whose output is on plays only there, dry - no reverb send,
+no Bio-Neural Engine - so it can have its own mixer channel and effects; MASTER LEVEL still applies.
+With no extra outputs on, the sound is exactly as before.
+
 ## The editor
 Three views, switched with the tabs in the header (your choice is saved with the project):
 
