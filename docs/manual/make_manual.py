@@ -533,7 +533,8 @@ story += [PageBreak(), P("9  The Bio-Neural Engine", "h1"),
               "rate": "Speed of a drifting, tape-style pitch wow (a random wander, not a regular wobble).",
               "microt": "Random timing push on each hit - human feel at small settings, drunken at large ones.",
               "prob": "Chance that each hit plays at all. 100% = every hit.",
-              "seed": "Starting point of the randomness. Click the SEED display for a new one; the same seed repeats the "
+              "seed": "Starting point of the randomness. Drag the SEED display up or down to change it (Shift = faster), "
+                      "right-click to type a value, or double-click for a random one; the same seed repeats the "
                       "same glitches, so patches sound the same every time."}, colors.HexColor("#1F6F86")),
           PageBreak()]
 

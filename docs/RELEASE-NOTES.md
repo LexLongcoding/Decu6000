@@ -1,6 +1,12 @@
 **Decu6000** - an anime-inspired, mid-90s cyber-industrial / glitch / trip-hop drum synthesizer.
 16 fully synthesized voices, a gated reverb, and the Bio-Neural Engine. Free and open source (AGPL-3.0-or-later).
 
+## New in 0.11.1
+- **More control over the Bio-Neural Engine's SEED**, like the web version: drag the SEED display up or
+  down to step through seeds (hold Shift to move faster), right-click it to type an exact value (0-9999),
+  or double-click for a random seed. A single click no longer jumps to a random seed. Seed changes are
+  recorded by the DAW as normal parameter automation gestures.
+
 ## New in 0.11.0
 - **Multi-out, like Dzira:** besides the main stereo output there's now one stereo output per pad (Kick,
   Snare, Closed HH ... Digital Perc), off until you switch it on in your DAW. A pad whose output is on plays

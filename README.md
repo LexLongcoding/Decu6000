@@ -143,7 +143,8 @@ of the pad view).
   reduction - **BITS** bit depth (16 down to 3 bits) - **RATE** speed of a drifting
   tape-style pitch wow - **MICRO-T** random micro-timing push per hit (up to 40 ms) -
   **PROB** chance each hit plays.
-- **SEED** - click for new random behaviour; the same seed repeats the same glitches.
+- **SEED** - drag up/down to change it (Shift = faster), right-click to type a value, double-click for a
+  random one; the same seed repeats the same glitches.
 
 LUCID at 0 or BLEND at 0 = the engine is off and the output is untouched. INIT has
 LUCID at 0, so the engine only does something once you turn it up.

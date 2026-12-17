@@ -142,16 +142,29 @@ private:
     std::unique_ptr<StripPad> padButton;
 };
 
-// Clickable "SEED 4096" display: click for a new random seed.
+// "SEED 4096" display: drag up/down to change the seed (Shift = coarse),
+// right-click to type a value, double-click for a new random seed.
 class SeedDisplay : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit SeedDisplay (UiContext&);
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override  { repaint(); }
 
 private:
+    int currentSeed() const;
+    void setSeed (int value);      // clamps to 0..9999, notifies the host and the LCD
+    void askForValue();
+
     UiContext& ctx;
+    juce::RangedAudioParameter* param = nullptr;
+    int dragStartSeed = 0;
+    bool dragging = false;
 };
 
 // "BIO-NEURAL ENGINE": LUCID / UNSTABLE plus six instability controls, the live

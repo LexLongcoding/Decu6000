@@ -332,10 +332,11 @@ void VoiceStrip::collectLearnTargets (std::vector<LearnTarget>& out)
 }
 
 //==============================================================================
-SeedDisplay::SeedDisplay (UiContext& c) : ctx (c)
+SeedDisplay::SeedDisplay (UiContext& c) : ctx (c), param (c.proc.apvts.getParameter ("engine_seed"))
 {
-    setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    setTooltip ("Click for a new random seed. The same seed gives the same glitches.");
+    setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    setTooltip ("Drag up/down to change the seed (Shift = faster). Right-click to type a value, "
+                "double-click for a random seed. The same seed gives the same glitches.");
 }
 
 void SeedDisplay::paint (juce::Graphics& g)
@@ -345,20 +346,86 @@ void SeedDisplay::paint (juce::Graphics& g)
     g.fillRoundedRectangle (r, 3.0f);
     g.setColour (cyan.withAlpha (isMouseOver() ? 1.0f : 0.7f));
     g.drawRoundedRectangle (r, 3.0f, 1.0f);
-    const int value = juce::roundToInt (ctx.proc.apvts.getRawParameterValue ("engine_seed")->load());
     g.setFont (mono (13.0f));
-    g.drawText ("SEED " + juce::String (value), getLocalBounds(), juce::Justification::centred);
+    g.drawText ("SEED " + juce::String (currentSeed()), getLocalBounds(), juce::Justification::centred);
 }
 
-void SeedDisplay::mouseDown (const juce::MouseEvent&)
+int SeedDisplay::currentSeed() const
 {
-    if (auto* p = ctx.proc.apvts.getParameter ("engine_seed"))
-    {
-        const int v = juce::Random::getSystemRandom().nextInt (10000);
-        p->setValueNotifyingHost (p->convertTo0to1 (static_cast<float> (v)));
-        if (ctx.setLcd) ctx.setLcd ("ENGINE SEED  " + juce::String (v), cyan);
-    }
+    return juce::roundToInt (ctx.proc.apvts.getRawParameterValue ("engine_seed")->load());
+}
+
+void SeedDisplay::setSeed (int value)
+{
+    if (param == nullptr)
+        return;
+    value = juce::jlimit (0, 9999, value);
+    if (value != currentSeed())
+        param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (value)));
+    if (ctx.setLcd) ctx.setLcd ("ENGINE SEED  " + juce::String (value), cyan);
     repaint();
+}
+
+void SeedDisplay::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+    {
+        askForValue();
+        return;
+    }
+    if (param == nullptr)
+        return;
+    dragStartSeed = currentSeed();
+    dragging = true;
+    param->beginChangeGesture();
+}
+
+void SeedDisplay::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! dragging)
+        return;
+    // up = higher; 1 per 2 px, Shift = 25 per 2 px
+    const int steps = -e.getDistanceFromDragStartY() / 2;
+    setSeed (dragStartSeed + steps * (e.mods.isShiftDown() ? 25 : 1));
+}
+
+void SeedDisplay::mouseUp (const juce::MouseEvent&)
+{
+    if (! dragging)
+        return;
+    dragging = false;
+    if (param != nullptr)
+        param->endChangeGesture();
+}
+
+void SeedDisplay::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        return;
+    setSeed (juce::Random::getSystemRandom().nextInt (10000));
+}
+
+void SeedDisplay::askForValue()
+{
+    auto* w = new juce::AlertWindow ("ENGINE SEED", "Seed (0 - 9999):", juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("seed", juce::String (currentSeed()));
+    if (auto* ed = w->getTextEditor ("seed"))
+    {
+        ed->setInputRestrictions (4, "0123456789");
+        ed->selectAll();
+    }
+    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("CANCEL", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create (
+        [safe = juce::Component::SafePointer<SeedDisplay> (this), w] (int result)
+        {
+            if (safe == nullptr || result != 1) return;
+            const auto text = w->getTextEditorContents ("seed").trim();
+            if (text.isEmpty()) return;
+            if (safe->param != nullptr) safe->param->beginChangeGesture();
+            safe->setSeed (text.getIntValue());
+            if (safe->param != nullptr) safe->param->endChangeGesture();
+        }), true);
 }
 
 //==============================================================================
