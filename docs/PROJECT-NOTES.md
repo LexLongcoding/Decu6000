@@ -66,6 +66,7 @@ Designed around a 4x4 pad controller (Akai MPD18) but works with keyboards and D
   `seq_mute_<pad>`, `seq_solo_<pad>` are created in `createLayout()` but are **not** in `Params::specs`,
   so patches, the manual's parameter tables and knob CC learn don't touch them.
 - Trigger keys: `slotKeys` (default 84-99), unique; assigning one clears that note from the NoteMap
+- 0.11.2 (owner bug, 2026-12-19): a key's pattern stops at its note-off. `Sequencer::keysTookOver` (set by keyDown, cleared by stop()) stops INT / BOTH falling back to the selected slot; keyUp drops the released pattern's scheduled hits; a key switches PLAY off. Same fix in Dark Skies, Woggle Drum, Dzira.
   (`NoteMap::clearNote`), pad learn / `assignPadNote` clears a key with that note. At runtime a trigger
   key wins over a pad mapping. `noteHolds` makes each note-off undo exactly its note-on.
 - 0.10.1: owner found the selected pattern playing with Cubase on bars without MIDI (SOURCE was Both, the

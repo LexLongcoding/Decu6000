@@ -410,6 +410,7 @@ void Decu6000AudioProcessor::handleMidi (const juce::MidiMessage& m, int pos, in
     {
         noteHolds[static_cast<size_t> (note)] = static_cast<int8_t> (slot);
         sequencer.keyDown (slot, pos, currentRate, fire);
+        playRequested = false;   // the key takes over from PLAY: its note-off stops the pattern
         return;
     }
 
